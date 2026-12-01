@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import cron from 'node-cron';
 import dayjs from 'dayjs';
 import { getStockMailer } from '../../utils/emailNotifier';
+import { getMailAddresses } from '@/services/mailConfiguration';
 import {
   BAOGAO_DAILY_CALL_LIMIT,
   BaogaoDailyQuotaExceededError,
@@ -15,7 +16,6 @@ export const dynamic = 'force-dynamic';
 const DOMESTIC_REPORT_URL = 'https://baogao.joy-func.com/reports/search';
 const FOREIGN_REPORT_URL = 'https://baogao.joy-func.com/reports/foreign-rt/search';
 const FOREIGN_INSTITUTIONS = ['Goldman Sachs', 'JPMorgan', 'Nomura', 'HSBC', 'Morgan Stanley'];
-const RECIPIENT_EMAIL = '1175166300@qq.com';
 const CRON_EXPRESSION = '0 6 * * *';
 const MAX_REPORTS_PER_QUERY = 1_000;
 
@@ -603,9 +603,10 @@ async function sendDailyEmail(payload: IDailyEmailPayload): Promise<void> {
   const subject = `报告日报 ${payload.endDate} | 国内${payload.domesticReports.length}篇 / 国外${payload.foreignReports.length}篇${limitSuffix}`;
   const html = generateDailyEmailHtml(payload);
 
+  const addresses = getMailAddresses('STOCK');
   await getStockMailer().sendMail({
-    from: RECIPIENT_EMAIL,
-    to: RECIPIENT_EMAIL,
+    from: addresses.from,
+    to: addresses.to,
     subject,
     html,
   });

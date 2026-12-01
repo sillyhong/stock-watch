@@ -1,13 +1,10 @@
 import nodemailer from 'nodemailer';
 import { IReutersEntriesByRegion } from './types';
 import { normalizeReutersNewsUrl } from './reutersUrl';
+import { getMailAddresses, getMailTransportOptions } from '../mailConfiguration';
 
-const RECIPIENT_EMAIL = process.env.REUTERS_RECIPIENT_EMAIL || '1175166300@qq.com';
 function getReutersMailer() {
-  const user = process.env.REUTERS_SMTP_USER;
-  const pass = process.env.REUTERS_SMTP_PASSWORD;
-  if (!user || !pass) throw new Error('Reuters SMTP credentials are not configured.');
-  return { user, transport: nodemailer.createTransport({ service: 'qq', auth: { user, pass } }) };
+  return nodemailer.createTransport(getMailTransportOptions('REUTERS'));
 }
 
 function escapeHtml(value: string): string {
@@ -144,10 +141,10 @@ export async function sendReutersIncrementEmail(
 ): Promise<void> {
   const totalCount = incremental.us.length + incremental.china.length + incremental.iran.length;
 
-  const { user: senderEmail, transport } = getReutersMailer();
-  await transport.sendMail({
-    from: `[Reuters][Increment]<${senderEmail}>`,
-    to: RECIPIENT_EMAIL,
+  const addresses = getMailAddresses('REUTERS');
+  await getReutersMailer().sendMail({
+    from: `[Reuters][Increment]<${addresses.from}>`,
+    to: addresses.to,
     subject: `[Reuters] ${executedAt} new titles ${totalCount}`,
     html: generateReutersEmailHtml(executedAt, incremental),
   });

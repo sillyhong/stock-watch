@@ -38,18 +38,15 @@
 
 import dayjs, { Dayjs } from "dayjs";
 import { EStockType, EKLT, getEKLTDesc, IEmailListItem } from "../interface";
-import  nodemailer from 'nodemailer';
+import nodemailer from 'nodemailer';
+import { getMailAddresses, getMailTransportOptions } from '@/services/mailConfiguration';
 import { EReqType, ERSISuggestion, generateEmailTables } from "./config";
 import { normalSortByStockName, sortByStockName, sortListBySuggestion } from "./sort";
 
 // Resolve credentials only when an email is sent, so builds do not need secrets.
 export function getStockMailer() {
-  const user = process.env.STOCK_SMTP_USER;
-  const pass = process.env.STOCK_SMTP_PASSWORD;
-  if (!user || !pass) throw new Error('Stock SMTP credentials are not configured.');
-  return nodemailer.createTransport({ service: 'qq', auth: { user, pass } });
+  return nodemailer.createTransport(getMailTransportOptions('STOCK'));
 }
-// echo '[2025-01-27 13:30] RSI: 22.114 ➜ 建议买入"\,\n"[2025-01-27 14:45] RSI: 23.205 ➜ 建议买入"\,"[2025-01-27 15:00] RSI: 20.604 ➜ 建议买入"' | msmtp -a default 1175166300@qq.com
 
 export const createEmailItem = (item: [string, number], kltDesc: string | undefined, stockLink: string, stockName: string, suggestion: ERSISuggestion, backtestingStr: string = '',currentPriceChange = '', currentTradeStr = '', increaseStr = '') => {
   const stockColor = [ERSISuggestion.BUY, ERSISuggestion.MUST_BUY].includes(suggestion) ? 'green' : 'red'
@@ -694,9 +691,10 @@ export const sendRSIEmailNotification = async (params: IEmailNotificationParams)
   // 将统计信息添加到邮件内容前面
   const emailContent = statisticsHtml + originalEmailContent;
 
+  const addresses = getMailAddresses('STOCK');
   const mailOptions = {
-    from: `[${stockType}][${kltDesc}]<1175166300@qq.com>`,
-    to: '1175166300@qq.com',
+    from: `[${stockType}][${kltDesc}]<${addresses.from}>`,
+    to: addresses.to,
     subject: `${dayjs(currentDate).format('YYYY-MM-DD HH:mm')}${backDataStr}${reqTypeStr}[${stockType}][${kltDesc}]`,
     html: emailContent,
   };

@@ -29,6 +29,7 @@ function loadHandler() {
   Module._load = function(request, parent, isMain) {
     if (request === 'node-cron') return { schedule: () => ({ stop() {} }) };
     if (request === '../../utils/emailNotifier') return { getStockMailer: () => ({ sendMail: async (mail) => { sentMail = mail; } }) };
+    if (request === '@/services/mailConfiguration') return { getMailAddresses: () => ({ from: 'sender@example.invalid', to: 'recipient@example.invalid' }) };
     if (request === '@/services/baogaoDailyQuota') return mockQuota;
     if (request === '@/services/platformConfigService') return { getBaogaoAuthorization: async () => 'Bearer mocked' };
     return originalLoad.call(this, request, parent, isMain);
@@ -89,6 +90,8 @@ async function run() {
   assert.equal(res.body.data.foreignCount, 2);
   assert.equal(callCount, 2);
   assert.ok(sentMail && typeof sentMail.html === 'string');
+  assert.equal(sentMail.from, 'sender@example.invalid');
+  assert.equal(sentMail.to, 'recipient@example.invalid');
   assert.ok(sentMail.subject.startsWith('报告日报 '));
 
   const html = sentMail.html;

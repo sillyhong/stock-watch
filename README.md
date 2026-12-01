@@ -133,3 +133,5 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 项目使用 `package.json` 固定的 Node.js 和 pnpm 版本。部署脚本只构建当前 Git 提交，发布前需将分支推送到服务器可访问的远程仓库；本地未提交文件不会发布。服务器保留 `config/.env.production.local`，部署时使用 pnpm 锁文件安装依赖，并在发布失败时恢复上一个版本。
 
 生产配置包含数据库、SMTP 凭证和配置接口的管理令牌。接口鉴权、配置键及凭证轮换见 [平台配置说明](database/README-platform-config.md)。服务器需配置可执行的 Chrome 或通过 `EASTMONEY_BROWSER_PATH` 指定浏览器路径，供东方财富采集的浏览器兜底使用。
+
+邮件地址、SMTP 服务类型和凭证均从 `config/.env.production.local`（生产）或 `config/.env.development.local`（开发）读取。模板与键名参见 [`config/.env.example`](config/.env.example) 和 [平台配置说明](database/README-platform-config.md)；真实配置文件不会提交到 Git。

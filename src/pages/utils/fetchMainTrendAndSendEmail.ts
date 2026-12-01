@@ -30,6 +30,7 @@ import { EStockType, EKLT } from "../interface";
 import { getTaskStocks } from "@/services/stockPoolService";
 import { EReqType } from "./config";
 import { getStockMailer } from "./emailNotifier";
+import { getMailAddresses } from "@/services/mailConfiguration";
 import { 
   IMainTrendConditionConfig, 
   DEFAULT_MAIN_TREND_CONFIG
@@ -335,9 +336,10 @@ async function sendMainTrendEmailNotification(
     const html = generateMainTrendEmailHtml(mainTrendList, currentDate, config);
     
     // 发送邮件
+    const addresses = getMailAddresses('STOCK');
     await getStockMailer().sendMail({
-      from: '1175166300@qq.com',
-      to: '1175166300@qq.com',
+      from: addresses.from,
+      to: addresses.to,
       subject,
       html
     });

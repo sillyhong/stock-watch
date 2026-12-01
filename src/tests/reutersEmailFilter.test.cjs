@@ -52,10 +52,16 @@ let scheduledCallback;
 let transportOptions;
 const previousSmtpUser = process.env.REUTERS_SMTP_USER;
 const previousSmtpPassword = process.env.REUTERS_SMTP_PASSWORD;
+const mailKeys = ['REUTERS_SMTP_SERVICE', 'REUTERS_SENDER_EMAIL', 'REUTERS_RECIPIENT_EMAIL'];
+const previousMailValues = Object.fromEntries(mailKeys.map((key) => [key, process.env[key]]));
+process.env.REUTERS_SMTP_SERVICE = 'fixture-service';
+process.env.REUTERS_SENDER_EMAIL = 'sender@example.invalid';
+process.env.REUTERS_RECIPIENT_EMAIL = 'recipient@example.invalid';
 process.env.REUTERS_SMTP_USER = 'fixture@example.invalid';
 process.env.REUTERS_SMTP_PASSWORD = 'fixture-password';
 const realMailer = loadTs('../services/reuters/reutersMailer.ts', {
   nodemailer: { createTransport: (options) => { transportOptions = options; return { sendMail: async (message) => { mail = message; } }; } },
+  '../mailConfiguration': loadTs('../services/mailConfiguration.ts'),
   './reutersUrl': loadTs('../services/reuters/reutersUrl.ts'),
 });
 const handler = loadTs('../pages/api/reuters/index.api.ts', {
@@ -97,6 +103,9 @@ async function run() {
   let response = await execute();
   assert.equal(response.emailSent, true);
   assert.deepEqual(transportOptions.auth, { user: 'fixture@example.invalid', pass: 'fixture-password' });
+  assert.equal(transportOptions.service, 'fixture-service');
+  assert.equal(mail.from, '[Reuters][Increment]<sender@example.invalid>');
+  assert.equal(mail.to, 'recipient@example.invalid');
   assert.deepEqual(sent.us.map((item) => item.en), ['new today']);
   assert.equal(sent.china.length, 0);
   assert.match(mail.html, /new today/);
@@ -163,4 +172,5 @@ async function run() {
 run().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => {
   if (previousSmtpUser === undefined) delete process.env.REUTERS_SMTP_USER; else process.env.REUTERS_SMTP_USER = previousSmtpUser;
   if (previousSmtpPassword === undefined) delete process.env.REUTERS_SMTP_PASSWORD; else process.env.REUTERS_SMTP_PASSWORD = previousSmtpPassword;
+  for (const key of mailKeys) { if (previousMailValues[key] === undefined) delete process.env[key]; else process.env[key] = previousMailValues[key]; }
 });

@@ -246,8 +246,8 @@ export const fetchRSIAndSendEmail = async ({
       emailContent = `${buyTable}${sellTable}`;
   
       const mailOptions = {
-        from: `[${stockType}][${kltDesc}]<1175166300@qq.com>`, // 发件人地址
-        to: '1175166300@qq.com', // 收件人地址
+        from: `[${stockType}][${kltDesc}]<${process.env.STOCK_SENDER_EMAIL}>`, // 发件人地址
+        to: process.env.STOCK_RECIPIENT_EMAIL, // 收件人地址
         subject: `${dayjs(currentDate).format('YYYY-MM-DD HH:mm')}${isBacktesting ? '回测' : ''}[${stockType}][${kltDesc}]`, // 邮件主题
         html: emailContent, // 邮件内容
       };
