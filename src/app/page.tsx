@@ -39,6 +39,7 @@ import {
 import type { ApiTaskDefinition, FeatureCode, IntervalCode } from "@/config/apiCatalog";
 import { apiCatalog, featureOptions, intervalOptions } from "@/config/apiCatalog";
 import type { SchedulerTaskState } from "@/services/schedulerRegistry";
+import type { FutuBatchStatus } from "@/services/futuBatchTypes";
 import type { ReutersRegion, ReutersSourceStats } from "@/services/reuters/types";
 import {
   ApiConsoleError,
@@ -54,6 +55,7 @@ import { usePlatformNavigation } from "./PlatformShell";
 const { Header, Content } = Layout;
 const { Title, Text, Paragraph } = Typography;
 const REUTERS_API = `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/api/reuters`;
+const FUTU_BATCH_API = `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/api/futu/mapping-batch`;
 
 type TaskResponse = {
   action: ConsoleAction;
@@ -241,12 +243,14 @@ function TaskCard({
   task,
   state,
   busyAction,
+  futuStatus,
   onAction,
   onOpen,
 }: {
   task: ApiTaskDefinition;
   state: SchedulerTaskState;
   busyAction?: ConsoleAction;
+  futuStatus?: FutuBatchStatus | null;
   onAction: (task: ApiTaskDefinition, action: ConsoleAction) => void;
   onOpen: (task: ApiTaskDefinition) => void;
 }) {
@@ -278,6 +282,12 @@ function TaskCard({
 
       <Descriptions className={styles.cardDescriptions} column={1} size="small">
         <Descriptions.Item label="调度">{task.schedule?.label ?? "手动执行"}</Descriptions.Item>
+        {task.id === "futu-mapping-batch" && (
+          <Descriptions.Item label="批次">
+            {!futuStatus ? "状态暂不可用" : futuStatus.running ? "运行中" : futuStatus.lockPresent ? "锁待检查" : futuStatus.lastRun ? ({ complete: "已完成", partial: "部分失败", stopped: "已停止", failed: "失败", interrupted: "异常中断", running: "运行中" }[futuStatus.lastRun.status]) : "尚未执行"}
+            {futuStatus?.lastRun && ` · ${futuStatus.lastRun.processed}/${futuStatus.lastRun.total} · 失败 ${futuStatus.lastRun.failed}`}
+          </Descriptions.Item>
+        )}
         <Descriptions.Item label="接口">
           <Text code>{task.endpoint}</Text>
         </Descriptions.Item>
@@ -291,7 +301,7 @@ function TaskCard({
             size="small"
             icon={<PlayCircleOutlined />}
             loading={busyAction === "immediate"}
-            disabled={Boolean(busyAction)}
+            disabled={Boolean(busyAction) || (task.id === "futu-mapping-batch" && Boolean(futuStatus?.running || futuStatus?.lockPresent))}
             onClick={() => onAction(task, "immediate")}
           >
             立即执行
@@ -311,7 +321,7 @@ function TaskCard({
         {task.capabilities.stop && (
           <Popconfirm
             title="停止定时任务？"
-            description="服务器中的定时器将停止。"
+            description={task.id === "futu-mapping-batch" ? "仅停止定时器，正在执行的批次会继续。" : "服务器中的定时器将停止。"}
             okText="停止"
             cancelText="取消"
             okButtonProps={{ danger: true }}
@@ -357,11 +367,21 @@ function ApiConsolePage() {
   const [reutersStatusLoading, setReutersStatusLoading] = useState(false);
   const [reutersStatusError, setReutersStatusError] = useState<string | null>(null);
   const [reutersTesting, setReutersTesting] = useState(false);
+  const [futuStatus, setFutuStatus] = useState<FutuBatchStatus | null>(null);
 
-  const stateMap = useMemo(
-    () => Object.fromEntries(states.map((state) => [state.taskId, state])) as Record<string, SchedulerTaskState>,
-    [states],
-  );
+  const stateMap = useMemo(() => {
+    const result = Object.fromEntries(states.map((state) => [state.taskId, state])) as Record<string, SchedulerTaskState>;
+    if (futuStatus) {
+      const previous = result["futu-mapping-batch"];
+      result["futu-mapping-batch"] = {
+        ...previous,
+        taskId: "futu-mapping-batch",
+        updatedAt: previous?.updatedAt ?? "",
+        status: futuStatus.initialized ? "RUNNING" : "STOPPED",
+      };
+    }
+    return result;
+  }, [states, futuStatus]);
 
   const filteredTasks = useMemo(() => {
     const query = searchText.trim().toLowerCase();
@@ -379,11 +399,19 @@ function ApiConsolePage() {
     });
   }, [featureFilter, intervalFilter, marketFilter, searchText]);
 
-  const runningCount = states.filter((state) => state.status === "RUNNING").length;
+  const runningCount = Object.values(stateMap).filter((state) => state.status === "RUNNING").length;
 
   async function refreshData(showLoading = false) {
     if (showLoading) setRefreshing(true);
-    const [statusResult, statsResult] = await Promise.allSettled([fetchSchedulerStatus(), fetchSchedulerStats()]);
+    const [statusResult, statsResult, futuResult] = await Promise.allSettled([
+      fetchSchedulerStatus(),
+      fetchSchedulerStats(),
+      fetch(`${FUTU_BATCH_API}?status=true`, { cache: "no-store" }).then(async (response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return await response.json() as FutuBatchStatus;
+      }),
+    ]);
+    setFutuStatus(futuResult.status === "fulfilled" ? futuResult.value : null);
 
     if (statusResult.status === "fulfilled") {
       setStates(statusResult.value);
@@ -503,7 +531,7 @@ function ApiConsolePage() {
           createdAt: startedAt,
         },
       }));
-      await reportSchedulerAction({
+      if (!(task.id === "futu-mapping-batch" && action === "immediate")) await reportSchedulerAction({
         taskId: task.id,
         action,
         message:
@@ -512,7 +540,7 @@ function ApiConsolePage() {
             : `${action} completed`,
         durationMs: result.durationMs,
       });
-      message.success(`${task.title}：${action === "stop" ? "已停止" : "请求已完成"}`);
+      message.success(`${task.title}：${action === "stop" ? "已停止定时" : task.id === "futu-mapping-batch" && action === "immediate" ? "后台任务已启动" : "请求已完成"}`);
     } catch (error) {
       const details = getErrorDetails(error);
       setResponses((current) => ({
@@ -528,7 +556,7 @@ function ApiConsolePage() {
           createdAt: startedAt,
         },
       }));
-      await reportSchedulerAction({ taskId: task.id, action: "failure", error: details.message });
+      if (!(task.id === "futu-mapping-batch" && action === "immediate")) await reportSchedulerAction({ taskId: task.id, action: "failure", error: details.message });
       message.error(`${task.title}：${details.message}`);
     } finally {
       setBusyActions((current) => ({ ...current, [task.id]: undefined }));
@@ -673,6 +701,7 @@ function ApiConsolePage() {
                       task={task}
                       state={stateMap[task.id] ?? { taskId: task.id, status: "UNKNOWN", updatedAt: "" }}
                       busyAction={busyActions[task.id]}
+                      futuStatus={task.id === "futu-mapping-batch" ? futuStatus : undefined}
                       onAction={(selectedTask, action) => void runAction(selectedTask, action)}
                       onOpen={setDrawerTask}
                     />
@@ -705,12 +734,24 @@ function ApiConsolePage() {
               <Descriptions.Item label="耗时">{drawerState.lastDurationMs ? `${drawerState.lastDurationMs} ms` : "暂无"}</Descriptions.Item>
             </Descriptions>
 
+            {drawerTask.id === "futu-mapping-batch" && (
+              <Descriptions bordered column={1} size="small" title="映射批次">
+                <Descriptions.Item label="后台状态">{!futuStatus ? "状态暂不可用" : futuStatus.running ? "运行中" : futuStatus.lockPresent ? "锁待检查" : futuStatus.lastRun?.status ?? "尚未执行"}</Descriptions.Item>
+                <Descriptions.Item label="处理进度">{futuStatus?.lastRun ? `${futuStatus.lastRun.processed} / ${futuStatus.lastRun.total}` : "-"}</Descriptions.Item>
+                <Descriptions.Item label="已跳过 / 复用 / 新获取">{futuStatus?.lastRun ? `${futuStatus.lastRun.skipped} / ${futuStatus.lastRun.reused} / ${futuStatus.lastRun.fetched}` : "-"}</Descriptions.Item>
+                <Descriptions.Item label="失败数">{futuStatus?.lastRun?.failed ?? "-"}</Descriptions.Item>
+                <Descriptions.Item label="最近失败">{futuStatus?.lastRun?.recentFailures?.length ? futuStatus.lastRun.recentFailures.map((failure) => `${failure.secid}: ${failure.error}`).join("；") : "无"}</Descriptions.Item>
+              </Descriptions>
+            )}
+
             <Alert
               type="info"
               showIcon
               message="动作说明"
               description={
-                drawerTask.capabilities.immediate
+                drawerTask.id === "futu-mapping-batch"
+                  ? "立即执行只启动增量批次；启动或停止定时不会中断正在运行的批次。"
+                  : drawerTask.capabilities.immediate
                   ? "立即执行会携带 isImmediately=true；该接口可能同时创建定时任务。"
                   : "该接口当前仅支持启动与停止定时，不提供立即执行参数。"
               }

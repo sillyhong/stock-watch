@@ -20,6 +20,12 @@
   color: #f4f8ff !important;
 }
 
+.shell .header :global(.ant-typography-secondary),
+.shell .filterCard :global(.ant-typography-secondary),
+.shell .overviewCard :global(.ant-statistic-title) {
+  color: #a9bdd2;
+}
+
 .content {
   min-width: 0;
   padding: 24px 28px 40px;
@@ -277,5 +283,24 @@
   .reutersPanelHeader {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .filterStack :global(.ant-space-item),
+  .reutersPanel :global(.ant-space-item) {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .filterStack :global(.ant-segmented-group) {
+    flex-wrap: wrap;
+  }
+
+  .filterStack :global(.ant-segmented) {
+    max-width: 100%;
+  }
+
+  .cardDescriptions :global(.ant-descriptions-item-content) {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }

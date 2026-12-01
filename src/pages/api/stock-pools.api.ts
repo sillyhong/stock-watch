@@ -1,5 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { getTaskPool, getTaskStocks, listStockSources, stockPoolTasks, updateTaskPool } from '@/services/stockPoolService';
+import { getTaskPool, getTaskStocks, listStockNames, listStockSources, stockPoolTasks, updateTaskPool } from '@/services/stockPoolService';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,7 +16,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const tasks = stockPoolTasks();
       const sources = await listStockSources();
       const pools = await Promise.all(tasks.map((task) => getTaskPool(task.id)));
-      return res.status(200).json({ success: true, tasks, sources, pools });
+      const names = await listStockNames();
+      return res.status(200).json({ success: true, tasks, sources, pools, names });
     }
     if (req.method === 'PUT') {
       const { taskId, sources, version } = req.body ?? {};

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Test Quote Token Interceptor</title>
+    <!-- 引入crypto-js库用于MD5和SHA1加密 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+    <!-- 引入axios库 -->
+    <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+</head>
+<body>
+    <h1>测试Quote Token拦截器</h1>
+    <button onclick="triggerInterceptor()">触发拦截器</button>
+    <div id="output"></div>
+
+    <script>
+        // 定义加密函数
+        function d() {
+            return function(data, salt) {
+                return CryptoJS.MD5(data + salt).toString();
+            };
+        }
+
+        function s() {
+            return function(data) {
+                return CryptoJS.SHA1(data).toString();
+            };
+        }
+
+        // 对象序列化函数 (相当于 i._M)
+        const i = {
+            _M: function(obj) {
+                var result = {};
+                for (var key in obj) {
+                    if (Object.prototype.hasOwnProperty.call(obj, key) && void 0 !== obj[key]) {
+                        var value = obj[key];
+                        result[key] = String(value);
+                    }
+                }
+                return JSON.stringify(result);
+            },
+            WJ: function(key) {
+                // 模拟获取cookie值
+                return "test-csrf-token";
+            }
+        };
+
+        // 定义currentArr数组
+        const currentArr = [
+            {
+                "stockId": 85499916263078,
+                "name": "绿联科技",
+                "stockCode": "301606",
+                "quoteToken": ""
+            },
+            {
+                "stockId": 79336638192578,
+                "name": "安克创新",
+                "stockCode": "300866",
+                "quoteToken": ""
+            },
+            {
+                "stockId": 79340933159876,
+                "name": "杰美特",
+                "stockCode": "300868",
+                "quoteToken": ""
+            }
+        ];
+
+        // 创建axios实例
+        const u = {
+            Z: axios.create({
+                baseURL: "/quote-api/quote-v2",
+                timeout: 6000
+            })
+        };
+
+        // 设置请求拦截器
+        u.Z.interceptors.request.use(function(e) {
+            console.log('拦截器被触发了！', e);
+
+            // 添加CSRF token
+            if (document) {
+                e.headers["futu-x-csrf-token"] = i.WJ("csrfToken");
+            }
+
+            // 生成quote-token
+            var t = function(e) {
+                e.length <= 0 && (e = "quote");
+                let previewsE = e;
+
+                var t = d()(previewsE, "quote_web");
+                console.log('第一次加密结果:', t.toString());
+                console.log('第二次加密结果:', s()(t.toString().slice(0, 10)).toString().slice(0, 10));
+                return s()(t.toString().slice(0, 10)).toString().slice(0, 10);
+            }(JSON.stringify(e.data) || i._M({
+                marketType: '4',
+                plateId: '10000002',
+                page: '0',
+                pageSize: "1000",
+                _: Date.now()
+            }) || "{}");
+
+            // 处理currentArr生成带token的数组
+            const arrWithToken = currentArr.map(item => {
+                const formatItem = {
+                    stockId: item.stockId,
+                    marketType: '4',
+                    type: '2', // 获取5日的分钟线
+                    marketCode: '35',
+                    instrumentType: '3',
+                    subInstrumentType: '3002',
+                    _: Date.now()
+                };
+
+                var getQuoteToken = function(e) {
+                    e.length <= 0 && (e = "quote");
+                    let previewsE = e;
+
+                    var t = d()(previewsE, "quote_web");
+                    const result = s()(t.toString().slice(0, 10)).toString().slice(0, 10);
+                    console.log('为股票生成token:', {...item, quoteToken: result}, result);
+                    return result;
+                }(JSON.stringify(e.data) || i._M(formatItem) || "{}");
+
+                return {...item, quoteToken: getQuoteToken};
+            });
+
+            console.log('处理后的股票数组:', arrWithToken);
+
+            // 设置quote-token header
+            e.headers["quote-token"] = t;
+
+            return e;
+        });
+
+        // 设置响应拦截器
+        u.Z.interceptors.response.use(function(e) {
+            return 200 === e.status ? e.data : {
+                code: -10000,
+                message: "网络异常"
+            };
+        }, function(e) {
+            return Promise.reject(e);
+        });
+
+        // 触发拦截器的函数
+        function triggerInterceptor() {
+            console.log('开始触发拦截器...');
+
+            // 发起一个测试请求
+            u.Z.get("/test-endpoint", {
+                params: {
+                    test: "trigger-interceptor",
+                    timestamp: Date.now()
+                }
+            }).then(response => {
+                console.log('请求成功:', response);
+                document.getElementById('output').innerHTML = '<p style="color: green;">拦截器触发成功！请查看控制台输出。</p>';
+            }).catch(error => {
+                console.log('请求失败（这是正常的，因为端点不存在）:', error);
+                document.getElementById('output').innerHTML = '<p style="color: orange;">拦截器已触发！请查看控制台输出。网络错误是正常的。</p>';
+            });
+        }
+
+        // 页面加载完成后自动触发一次
+        window.addEventListener('load', function() {
+            console.log('页面加载完成，可以点击按钮触发拦截器');
+        });
+    </script>
+</body>
+</html>

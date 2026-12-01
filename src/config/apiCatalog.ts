@@ -1,6 +1,6 @@
 export type MarketCode = "ALL" | "A" | "HK" | "US";
 export type IntervalCode = "ALL" | "DAY" | "5M" | "15M" | "30M" | "60M" | "BACKTREND";
-export type FeatureCode = "ALL" | "RSI" | "MACD" | "BOLL" | "MA" | "RISE" | "MAIN_TREND" | "REUTERS" | "AI";
+export type FeatureCode = "ALL" | "RSI" | "MACD" | "BOLL" | "MA" | "RISE" | "MAIN_TREND" | "REUTERS" | "AI" | "MAINTENANCE";
 
 export type ApiParam = {
   name: string;
@@ -61,6 +61,7 @@ const featureMeta: Record<Exclude<FeatureCode, "ALL">, string> = {
   MAIN_TREND: "主涨段",
   REUTERS: "Reuters",
   AI: "报告分析",
+  MAINTENANCE: "维护任务",
 };
 
 function timerTask(input: {
@@ -225,6 +226,22 @@ export const apiCatalog: ApiTaskDefinition[] = [
     route: "/api/backtrend/60-rsi%20/:market",
     purpose: "执行 60 分钟 RSI 历史回测。",
   }),
+  {
+    ...timerTask({
+      id: "futu-mapping-batch",
+      title: "富途映射增量重试",
+      market: "ALL",
+      marketLabel: "全市场",
+      interval: "DAY",
+      feature: "MAINTENANCE",
+      endpoint: "/api/futu/mapping-batch",
+      purpose: "低频补齐缺失映射并重试失败代码，已有 ID 直接复用。",
+      scheduleLabel: "每周日 03:00 · 北京时间",
+    }),
+    intervalLabel: "维护",
+    schedule: { label: "每周日 03:00 · 北京时间", cron: "0 3 * * 0", timezone: "Asia/Shanghai" },
+    sideEffects: ["请求富途行情并更新映射文件", "不会发送邮件"],
+  },
   timerTask({
     id: "reuters-daily",
     title: "Reuters 新闻任务",

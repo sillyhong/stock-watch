@@ -18,7 +18,7 @@ const sectors: Record<'A' | 'HK' | 'US', Record<string, string>> = {
 };
 const sectorIds = (market: 'A' | 'HK' | 'US') => Object.keys(sectors[market]).map((name) => `sector:${market}/${name.toLowerCase()}`);
 
-export type StockPoolSource = { id: string; fileName: string; exportName: string; label: string; market: 'A' | 'HK' | 'US'; count: number; boardCode?: string; boardName?: string; scope?: 'partial' | 'file' | 'candidate' | 'unverified'; origin?: string; classifiedAt?: string; warning?: string };
+export type StockPoolSource = { id: string; fileName: string; exportName: string; label: string; market: 'A' | 'HK' | 'US'; count: number; codes?: string[]; boardCode?: string; boardName?: string; scope?: 'partial' | 'file' | 'candidate' | 'unverified'; origin?: string; classifiedAt?: string; warning?: string };
 export type TaskPool = { taskId: string; market: 'A' | 'HK' | 'US'; sources: string[]; version: number };
 type PoolRow = { task_id: string; market: string | null; sources: string; version: number };
 type SectorSource = StockPoolSource & { legacySource?: string; codes: string[] };
@@ -165,7 +165,7 @@ export async function listStockSources(): Promise<StockPoolSource[]> {
   const result: StockPoolSource[] = [];
   const sectorSources = await listSectorSources();
   const migrations = await sectorMigrations(sectorSources);
-  for (const { codes: _codes, legacySource: _legacySource, ...source } of sectorSources) {
+  for (const { legacySource: _legacySource, ...source } of sectorSources) {
     if (!migrations.has(source.id)) result.push(source);
   }
   for (const fileName of files) {
@@ -183,10 +183,51 @@ export async function listStockSources(): Promise<StockPoolSource[]> {
     for (const codes of arrays.values()) { const market = marketForCodes(codes); if (market) counts.set(market, (counts.get(market) ?? 0) + 1); }
     for (const [exportName, codes] of arrays) {
       const market = marketForCodes(codes);
-      if (market) result.push({ id: counts.get(market) === 1 ? `board:${fileName.slice(0, -3)}` : `${fileName}#${exportName}`, fileName, exportName, label: boardCode ? `${boardName || '名称待核实'} · ${boardCode}` : `板块待核实 · ${fileName.slice(0, -3)}`, market, count: codes.length, boardCode, boardName, scope: boardCode ? (!declaredBoardCode && known?.candidate ? 'candidate' : 'file') : 'unverified' });
+      if (market) result.push({ id: counts.get(market) === 1 ? `board:${fileName.slice(0, -3)}` : `${fileName}#${exportName}`, fileName, exportName, label: boardCode ? `${boardName || '名称待核实'} · ${boardCode}` : `板块待核实 · ${fileName.slice(0, -3)}`, market, count: codes.length, codes, boardCode, boardName, scope: boardCode ? (!declaredBoardCode && known?.candidate ? 'candidate' : 'file') : 'unverified' });
     }
   }
   return result;
+}
+
+export async function listStockNames(): Promise<Record<string, string>> {
+  const names: Record<string, string> = {};
+  const files = await fs.readdir(SOURCE_DIRECTORY);
+  for (const file of [...files.filter((name) => name.endsWith('.ts')).map((name) => path.join(SOURCE_DIRECTORY, name)), WATCHLIST_FILE]) {
+    const text = await fs.readFile(file, 'utf8');
+    for (const line of text.split('\n')) {
+      const match = /^\s*['"]((?:0|1|105|106|116)\.[\w.-]+)['"]\s*,?\s*\/\/\s*([^/\r\n]+)/.exec(line);
+      if (match && !names[match[1]]) names[match[1]] = match[2].trim();
+    }
+  }
+  for (const file of files.filter((name) => name.endsWith('.json'))) {
+    try {
+      const entries = JSON.parse(await fs.readFile(path.join(SOURCE_DIRECTORY, file), 'utf8'));
+      if (Array.isArray(entries)) for (const entry of entries) {
+        if ((entry.f13 === 0 || entry.f13 === 1) && typeof entry.f12 === 'string' && typeof entry.f14 === 'string' && entry.f14.trim()) names[`${entry.f13}.${entry.f12}`] = entry.f14.trim();
+      }
+    } catch { /* Other JSON files need not contain quote data. */ }
+  }
+  const mappingRoot = path.join(process.cwd(), 'src/pages/data/futu-mappings');
+  async function readMappings(dir: string): Promise<void> {
+    let entries;
+    try { entries = await fs.readdir(dir, { withFileTypes: true }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
+    for (const entry of entries) {
+      const file = path.join(dir, entry.name);
+      if (entry.isDirectory()) await readMappings(file);
+      else if (entry.isFile() && entry.name.endsWith('.json')) {
+        try {
+          const mapping = JSON.parse(await fs.readFile(file, 'utf8'));
+          for (const [code, value] of Object.entries(mapping.stocks ?? {})) {
+            const name = (value as { name?: unknown })?.name;
+            if (typeof name === 'string' && name.trim()) names[code] = name.trim();
+          }
+        } catch { /* Ignore invalid mapping files. */ }
+      }
+    }
+  }
+  await readMappings(mappingRoot);
+  return names;
 }
 
 async function loadSource(id: string, market: string): Promise<string[]> {

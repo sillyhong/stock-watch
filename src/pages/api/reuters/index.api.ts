@@ -6,6 +6,7 @@ import timezone from 'dayjs/plugin/timezone';
 import utc from 'dayjs/plugin/utc';
 import { buildEmptyFetchedEntriesByRegion, buildEmptyTitlesByRegion, fetchReutersRegion } from '@/services/reuters/reutersFetcher';
 import { sendReutersIncrementEmail } from '@/services/reuters/reutersMailer';
+import { filterReutersEmailEntries, REUTERS_EMAIL_DATE_FILTER } from '@/services/reuters/reutersEmailFilter';
 import { computeIncrementalFetchedEntries, computeIncrementalTitles, persistReutersRun, readReutersDailyFile } from '@/services/reuters/reutersStorage';
 import { IReutersEntriesByRegion, IReutersRunResult } from '@/services/reuters/types';
 import { translateReutersTitlesByRegion } from '@/services/reuters/reutersTranslator';
@@ -235,17 +236,35 @@ async function executeReutersTask(options: {
     })) {
       emailSkippedReason = 'No incremental titles';
     } else {
-      writeReutersLog('INFO', 'email_sending', {
+      const filterTime = new Date();
+      const emailEntries = filterReutersEmailEntries(incrementalTranslated, filterTime);
+      const emailCounts = {
+        us: emailEntries.us.length,
+        china: emailEntries.china.length,
+        iran: emailEntries.iran.length,
+      };
+      writeReutersLog('INFO', 'email_date_filter_applied', {
         requestId,
-        incremental: {
-          us: incrementalTranslated.us.length,
-          china: incrementalTranslated.china.length,
-          iran: incrementalTranslated.iran.length,
+        policy: REUTERS_EMAIL_DATE_FILTER,
+        date: dayjs(filterTime).tz(SHANGHAI_TIMEZONE).format('YYYY-MM-DD'),
+        included: emailCounts,
+        excluded: {
+          us: incrementalTranslated.us.length - emailCounts.us,
+          china: incrementalTranslated.china.length - emailCounts.china,
+          iran: incrementalTranslated.iran.length - emailCounts.iran,
         },
       });
-      await sendReutersIncrementEmail(executedAt, incrementalTranslated);
-      emailSent = true;
-      writeReutersLog('INFO', 'email_sent', { requestId });
+      if (emailCounts.us + emailCounts.china + emailCounts.iran === 0) {
+        emailSkippedReason = 'No incremental titles published today';
+      } else {
+        writeReutersLog('INFO', 'email_sending', {
+          requestId,
+          incremental: emailCounts,
+        });
+        await sendReutersIncrementEmail(executedAt, emailEntries);
+        emailSent = true;
+        writeReutersLog('INFO', 'email_sent', { requestId });
+      }
     }
 
     if (!emailSent) {
@@ -350,6 +369,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(200).json({
         success: true,
         action: 'status',
+        emailDateFilter: REUTERS_EMAIL_DATE_FILTER,
         schedule: SCHEDULE_LABEL,
         cronExpression: CRON_EXPRESSION,
         running: isReutersJobRunning,

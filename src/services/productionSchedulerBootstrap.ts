@@ -26,6 +26,7 @@ const schedulerEndpoints = [
   "/api/day-rise/a/60m",
   "/api/baogao/daily",
   "/api/reuters",
+  "/api/futu/mapping-batch",
 ] as const;
 
 type BootstrapState = {

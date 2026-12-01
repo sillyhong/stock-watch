@@ -11,6 +11,8 @@
 .sourceSummary :global(.ant-tag) { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .alert { margin-bottom: 20px; }
 .preview { background: #12342c; color: #92dfc0; padding: 14px 16px; border-radius: 8px; margin: 20px 0; }
+.stockPreview { margin: 16px 0; }
+.stockList { display: flex; flex-wrap: wrap; gap: 6px; max-height: 200px; overflow-y: auto; margin-top: 10px; }
 .sourceHeader { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px 0 12px; }
 .sourceCount { margin-left: 9px; color: #9ab0c7; font-size: 12px; }
 .options { display: grid; gap: 6px; width: 100%; max-height: min(46vh, 500px); margin-top: 12px; overflow-y: auto; }

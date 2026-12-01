@@ -45,3 +45,7 @@ next-env.d.ts
 src/pages/data/reuters/*.json
 src/pages/data/futu-mappings/
 
+
+
+#Ignore vscode AI rules
+.github/instructions/codacy.instructions.md

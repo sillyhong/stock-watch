@@ -7,7 +7,7 @@ import type { ApiTaskDefinition } from "@/config/apiCatalog";
 import type { StockPoolSource, TaskPool } from "@/services/stockPoolService";
 import styles from "./page.module.css";
 
-type Catalog = { tasks: ApiTaskDefinition[]; sources: StockPoolSource[]; pools: TaskPool[] };
+type Catalog = { tasks: ApiTaskDefinition[]; sources: StockPoolSource[]; pools: TaskPool[]; names?: Record<string, string> };
 type PoolMarket = "A" | "HK" | "US";
 type SourceOption = { id: string; fileName: string; label: string; exportName?: string; count?: number; scope?: StockPoolSource["scope"]; origin?: string; classifiedAt?: string; warning?: string; missing: boolean };
 const api = `${process.env.NEXT_PUBLIC_BASE_PATH || "/stock"}/api/stock-pools`;
@@ -102,6 +102,12 @@ export default function StockPoolsPage() {
   const currentOptionPage = Math.min(optionPage, Math.max(1, Math.ceil(filteredOptions.length / optionPageSize)));
   const visibleOptions = filteredOptions.slice((currentOptionPage - 1) * optionPageSize, currentOptionPage * optionPageSize);
   const tasks = catalog?.tasks.filter((task) => task.market === market) ?? [];
+  function stockList(sourceIds: string[]) {
+    return [...new Set(sourceIds.flatMap((id) => catalog?.sources.find((source) => source.id === id)?.codes ?? []))];
+  }
+  function renderStocks(codes: string[]) {
+    return codes.length ? <div className={styles.stockList}>{codes.map((code) => <Tag key={code}>{catalog?.names?.[code] || "名称待补充"} · {code}</Tag>)}</div> : <span className={styles.subtle}>暂无股票数据</span>;
+  }
   return (
     <main className={styles.page}>
       <div className={styles.heading}>
@@ -116,7 +122,7 @@ export default function StockPoolsPage() {
         items={markets.map((item) => ({ key: item.key, label: <span>{item.label}<span className={styles.marketCount}>{catalog?.tasks.filter((task) => task.market === item.key).length ?? "–"}</span></span> }))}
       />
       <div className={styles.panel}>
-        <Table<ApiTaskDefinition> rowKey="id" dataSource={tasks} loading={!catalog && !error} scroll={{ x: 600 }} pagination={{ pageSize: 10, showSizeChanger: false, hideOnSinglePage: true }} columns={[
+        <Table<ApiTaskDefinition> rowKey="id" dataSource={tasks} loading={!catalog && !error} scroll={{ x: 600 }} expandable={{ expandedRowRender: (task) => renderStocks(stockList(catalog?.pools.find((pool) => pool.taskId === task.id)?.sources ?? [])) }} pagination={{ pageSize: 10, showSizeChanger: false, hideOnSinglePage: true }} columns={[
           { title: "任务", dataIndex: "title", render: (title: string, task) => <div><strong>{title}</strong><div className={styles.subtle}>{task.id}</div></div> },
           { title: "周期", dataIndex: "intervalLabel", render: (label: string) => <Tag>{label}</Tag> },
           { title: "已选分类", render: (_, task) => {
@@ -131,6 +137,7 @@ export default function StockPoolsPage() {
         <p className={styles.subtle}>按东方财富行业和 BK 编码配置；“部分股票”仅包含原有股票，不是板块全部成分股。无法核实的分类保留原数据，不会推测编码。</p>
         {previewError && <Alert type="warning" showIcon message="当前配置无法读取" description={previewError} className={styles.alert} />}
         {stocks && <div className={styles.preview}>当前已保存配置：<strong>{stocks.length}</strong> 只股票</div>}
+        <div className={styles.stockPreview}><strong>当前选择的股票（{stockList(selected).length} 只）</strong>{renderStocks(stockList(selected))}</div>
         <div className={styles.sourceHeader}>
           <div><strong>股票分类</strong><span className={styles.sourceCount}>已选 {selected.length} 项 · 可用 {available.length} 项</span></div>
           <Checkbox checked={selectedOnly} onChange={(event) => { setSelectedOnly(event.target.checked); setOptionPage(1); }}>仅看已选</Checkbox>

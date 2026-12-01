@@ -176,12 +176,22 @@
 
 @media (max-width: 560px) {
   .controlGrid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
+
+  .controlGrid > * { min-width: 0; }
+  .controlGrid :global(.ant-space) { flex-wrap: wrap; }
 
   .logViewport {
     height: 62vh;
     padding: 12px;
     font-size: 11px;
+  }
+
+  .logLine {
+    min-width: 0;
+    grid-template-columns: 34px minmax(0, 1fr);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 }

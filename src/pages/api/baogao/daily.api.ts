@@ -289,7 +289,28 @@ async function fetchBaogaoReportsWithinDailyLimit(
 }
 
 function normalizeText(value: string | null | undefined): string {
-  return value?.trim() || '--';
+  return escapeHtml(value?.trim() || '--');
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[character] as string));
+}
+
+function buildReportTitle(record: IBaogaoRecord): string {
+  const title = record.titleZh?.trim() || record.title?.trim();
+  if (!title) return '--';
+
+  // URLSearchParams applies query-string encoding and handles malformed Unicode.
+  const searchUrl = new URL('https://www.google.com.hk/search');
+  searchUrl.searchParams.set('q', title);
+
+  return `${escapeHtml(title)} <a href="${escapeHtml(searchUrl.toString())}" target="_blank" rel="noopener noreferrer" style="display:inline-block; margin-left:8px; padding:2px 8px; border:1px solid #165dff; border-radius:4px; color:#165dff; text-decoration:none; white-space:nowrap;">查看</a>`;
 }
 
 function buildDomesticRows(records: IBaogaoRecord[]): string {
@@ -301,7 +322,7 @@ function buildDomesticRows(records: IBaogaoRecord[]): string {
     .map((record) => `
       <tr>
         <td>${normalizeText(record.securities)}</td>
-        <td>${normalizeText(record.titleZh || record.title)}</td>
+        <td>${buildReportTitle(record)}</td>
         <td>${normalizeText(record.stockCode)}</td>
         <td>${normalizeText(record.stockName)}</td>
       </tr>
@@ -318,7 +339,7 @@ function buildForeignRows(records: IBaogaoRecord[]): string {
     .map((record) => `
       <tr>
         <td>${normalizeText(record.securities)}</td>
-        <td>${normalizeText(record.titleZh || record.title)}</td>
+        <td>${buildReportTitle(record)}</td>
         <td>${normalizeText(record.stockCode)}</td>
         <td>${normalizeText(record.stockName)}</td>
       </tr>

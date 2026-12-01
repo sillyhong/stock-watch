@@ -10,6 +10,7 @@ require.extensions['.ts'] = (module, file) => {
   module._compile(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText, file);
 };
 const root = process.cwd();
+const stateFile = path.join(root, 'src/pages/data/futu-mappings/.batch-state.json');
 const locator = require(path.join(root, 'src/services/futuStockPoolLocator.ts'));
 const store = require(path.join(root, 'src/services/futuMappingStore.ts'));
 const web = require(path.join(root, 'src/services/futuWebQuoteService.ts'));
@@ -41,36 +42,66 @@ async function run() {
     if (error.code === 'EEXIST') throw new Error(`another mapping batch may be running; inspect ${lock}`);
     throw error;
   }
+  let state;
+  const saveState = () => {
+    const temporary = `${stateFile}.${process.pid}.tmp`;
+    fs.writeFileSync(temporary, JSON.stringify(state));
+    fs.renameSync(temporary, stateFile);
+  };
   try {
-  fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
-  const sources = await locator.listAllFutuSourceStocks();
-  const summary = { total: sources.size, processed: 0, reused: 0, fetched: 0, failed: 0, requests: 0, stopped: false };
-  let consecutiveNetworkFailures = 0;
-  console.log(JSON.stringify({ event: 'started', total: summary.total, intervalMs: delay }));
-  for (const [secid, boards] of sources) {
-    if (stopped || restricted) break;
-    const before = requests;
-    try {
-      const info = await web.resolveFutuStockInfo(secid);
-      for (const board of boards) await store.upsertFutuMapping(board.fileName, board.scope, secid, info);
-      if (requests === before) summary.reused++; else summary.fetched++;
-      consecutiveNetworkFailures = 0;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      await store.recordFutuMappingFailureForSources(secid, message);
-      summary.failed++;
-      console.error(JSON.stringify({ event: 'stock_failed', secid, message }));
-      if (/请求失败|ECONN|ETIMEDOUT|socket hang up|熔断/i.test(message)) consecutiveNetworkFailures++;
-      else consecutiveNetworkFailures = 0;
+    const startedAt = new Date().toISOString();
+    fs.writeFileSync(path.join(lock, 'owner.tmp'), JSON.stringify({ pid: process.pid, startedAt }));
+    fs.renameSync(path.join(lock, 'owner.tmp'), path.join(lock, 'owner.json'));
+    const sources = await locator.listAllFutuSourceStocks();
+    const summary = { total: sources.size, processed: 0, skipped: 0, reused: 0, fetched: 0, failed: 0, requests: 0, stopped: false };
+    state = { pid: process.pid, startedAt, status: 'running', ...summary, recentFailures: [] };
+    saveState();
+    let consecutiveNetworkFailures = 0;
+    console.log(JSON.stringify({ event: 'started', total: summary.total, intervalMs: delay }));
+    for (const [secid, boards] of sources) {
+      if (stopped || restricted) break;
+      const before = requests;
+      try {
+        const stored = await store.lookupFutuMapping(secid);
+        const incomplete = [];
+        for (const board of boards) {
+          const mapping = await store.readFutuMapping(board.fileName, board.scope);
+          if (!stored || JSON.stringify(mapping?.stocks[secid]) !== JSON.stringify(stored) || mapping?.failures.some(failure => failure.secid === secid)) incomplete.push(board);
+        }
+        if (!incomplete.length) summary.skipped++;
+        else {
+          const info = stored || await web.resolveFutuStockInfo(secid);
+          for (const board of incomplete) await store.upsertFutuMapping(board.fileName, board.scope, secid, info);
+          if (requests === before) summary.reused++; else summary.fetched++;
+        }
+        consecutiveNetworkFailures = 0;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await store.recordFutuMappingFailureForSources(secid, message);
+        summary.failed++;
+        state.recentFailures = [...state.recentFailures, { secid, error: message.slice(0, 200) }].slice(-10);
+        console.error(JSON.stringify({ event: 'stock_failed', secid, message }));
+        if (/请求失败|ECONN|ETIMEDOUT|socket hang up|熔断/i.test(message)) consecutiveNetworkFailures++;
+        else consecutiveNetworkFailures = 0;
+      }
+      summary.processed++;
+      Object.assign(state, summary, { requests });
+      saveState();
+      if (summary.processed % 25 === 0) console.log(JSON.stringify({ event: 'progress', ...summary, requests }));
+      if (consecutiveNetworkFailures >= 5) { stopped = true; console.error(JSON.stringify({ event: 'stopped_after_network_failures', count: consecutiveNetworkFailures })); }
     }
-    summary.processed++;
-    if (summary.processed % 25 === 0) console.log(JSON.stringify({ event: 'progress', ...summary, requests }));
-    if (consecutiveNetworkFailures >= 5) { stopped = true; console.error(JSON.stringify({ event: 'stopped_after_network_failures', count: consecutiveNetworkFailures })); }
-  }
-  summary.requests = requests;
-  summary.stopped = stopped || restricted;
-  console.log(JSON.stringify({ event: 'finished', ...summary, restricted }));
-  if (summary.stopped || summary.failed) process.exitCode = 1;
+    summary.requests = requests;
+    summary.stopped = stopped || restricted;
+    Object.assign(state, summary, { status: summary.stopped ? 'stopped' : summary.failed ? 'partial' : 'complete', restricted, finishedAt: new Date().toISOString() });
+    saveState();
+    console.log(JSON.stringify({ event: 'finished', ...summary, restricted }));
+    if (summary.stopped || summary.failed) process.exitCode = 1;
+  } catch (error) {
+    if (state) {
+      Object.assign(state, { status: 'failed', finishedAt: new Date().toISOString(), error: error instanceof Error ? error.message : String(error) });
+      try { saveState(); } catch { /* Preserve the original error. */ }
+    }
+    throw error;
   } finally {
     fs.rmSync(lock, { recursive: true, force: true });
   }
