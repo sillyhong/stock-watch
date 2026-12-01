@@ -39,6 +39,7 @@ const nextConfig = {
     return config;
   },
   experimental: {
+    cpus: 1,
     esmExternals: false,
     instrumentationHook: true,
     serverComponentsExternalPackages: ["playwright-core", "node-cron"],
