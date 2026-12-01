@@ -29,7 +29,7 @@ function loadHandler() {
   Module._load = function(request, parent, isMain) {
     if (request === 'node-cron') return { schedule: () => ({ stop() {} }) };
     if (request === '../../utils/emailNotifier') return { getStockMailer: () => ({ sendMail: async (mail) => { sentMail = mail; } }) };
-    if (request === '@/services/mailConfiguration') return { getMailAddresses: () => ({ from: 'sender@example.invalid', to: 'recipient@example.invalid' }) };
+    if (request === '@/services/mailConfiguration') return { getMailAddresses: () => ({ from: 'sender@example.invalid', to: 'recipient@example.invalid' }), sanitizeMailError: () => new Error('邮件发送失败') };
     if (request === '@/services/baogaoDailyQuota') return mockQuota;
     if (request === '@/services/platformConfigService') return { getBaogaoAuthorization: async () => 'Bearer mocked' };
     return originalLoad.call(this, request, parent, isMain);

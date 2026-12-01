@@ -254,7 +254,7 @@ export const fetchRSIAndSendEmail = async ({
   
       QQMail.sendMail(mailOptions, (error: any, info: any) => {
         if (error) {
-          console.log(error);
+          console.log('邮件发送失败');
           return;
         }
         console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] [${stockType}]${kltDesc}发送邮件`, targetRSIData?.length);

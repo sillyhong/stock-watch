@@ -39,7 +39,7 @@
 import dayjs, { Dayjs } from "dayjs";
 import { EStockType, EKLT, getEKLTDesc, IEmailListItem } from "../interface";
 import nodemailer from 'nodemailer';
-import { getMailAddresses, getMailTransportOptions } from '@/services/mailConfiguration';
+import { getMailAddresses, getMailTransportOptions, sanitizeMailError } from '@/services/mailConfiguration';
 import { EReqType, ERSISuggestion, generateEmailTables } from "./config";
 import { normalSortByStockName, sortByStockName, sortListBySuggestion } from "./sort";
 
@@ -700,15 +700,18 @@ export const sendRSIEmailNotification = async (params: IEmailNotificationParams)
   };
 
   return new Promise((resolve, reject) => {
-    getStockMailer().sendMail(mailOptions, (error: unknown) => {
-      if (error) {
-        console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] 邮件发送失败:`, error);
-        reject(error);
-        return;
-      }
-      console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] [${stockType}]${kltDesc}邮件发送成功`);
-      resolve();
-    });
+    const fail = (error: unknown) => {
+      const safeError = sanitizeMailError(error);
+      console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] ${safeError.message}`);
+      reject(safeError);
+    };
+    try {
+      getStockMailer().sendMail(mailOptions, (error: unknown) => {
+        if (error) return fail(error);
+        console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] [${stockType}]${kltDesc}邮件发送成功`);
+        resolve();
+      });
+    } catch (error) { fail(error); }
   });
 };
 

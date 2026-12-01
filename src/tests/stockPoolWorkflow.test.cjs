@@ -128,7 +128,7 @@ async function run() {
     '../interface': enums, '@/services/stockPoolService': service, './config': config,
     './mainTrendProcessor': { detectMainTrendBatch: async (stocks) => { trendCalls.push(stocks.map((stock) => stock.code)); return []; } },
     './mainTrendConfig': { DEFAULT_MAIN_TREND_CONFIG: {} }, './emailNotifier': { getStockMailer: () => ({ sendMail: async () => {} }) },
-    '@/services/mailConfiguration': { getMailAddresses: () => ({ from: 'sender@example.invalid', to: 'recipient@example.invalid' }) },
+    '@/services/mailConfiguration': { getMailAddresses: () => ({ from: 'sender@example.invalid', to: 'recipient@example.invalid' }), sanitizeMailError: () => new Error('邮件发送失败') },
   });
   await trend.fetchAMainTrend({ config: { name: 'test day', marketType: 'A', eltConfig: 101 }, sendEmail: false });
   assert.deepEqual(trendCalls.pop(), ['1.600001']);

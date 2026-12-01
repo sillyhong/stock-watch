@@ -2,7 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import cron from 'node-cron';
 import dayjs from 'dayjs';
 import { getStockMailer } from '../../utils/emailNotifier';
-import { getMailAddresses } from '@/services/mailConfiguration';
+import { getMailAddresses, sanitizeMailError } from '@/services/mailConfiguration';
 import {
   BAOGAO_DAILY_CALL_LIMIT,
   BaogaoDailyQuotaExceededError,
@@ -604,12 +604,14 @@ async function sendDailyEmail(payload: IDailyEmailPayload): Promise<void> {
   const html = generateDailyEmailHtml(payload);
 
   const addresses = getMailAddresses('STOCK');
-  await getStockMailer().sendMail({
-    from: addresses.from,
-    to: addresses.to,
-    subject,
-    html,
-  });
+  try {
+    await getStockMailer().sendMail({
+      from: addresses.from,
+      to: addresses.to,
+      subject,
+      html,
+    });
+  } catch (error) { throw sanitizeMailError(error); }
 }
 
 async function executeBaogaoDailyTask(): Promise<IBaogaoTaskResult> {

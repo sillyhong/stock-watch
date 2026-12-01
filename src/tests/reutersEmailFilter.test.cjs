@@ -50,6 +50,7 @@ let saved;
 let mail;
 let scheduledCallback;
 let transportOptions;
+let mockMailFailure;
 const previousSmtpUser = process.env.REUTERS_SMTP_USER;
 const previousSmtpPassword = process.env.REUTERS_SMTP_PASSWORD;
 const mailKeys = ['REUTERS_SMTP_SERVICE', 'REUTERS_SENDER_EMAIL', 'REUTERS_RECIPIENT_EMAIL'];
@@ -60,7 +61,7 @@ process.env.REUTERS_RECIPIENT_EMAIL = 'recipient@example.invalid';
 process.env.REUTERS_SMTP_USER = 'fixture@example.invalid';
 process.env.REUTERS_SMTP_PASSWORD = 'fixture-password';
 const realMailer = loadTs('../services/reuters/reutersMailer.ts', {
-  nodemailer: { createTransport: (options) => { transportOptions = options; return { sendMail: async (message) => { mail = message; } }; } },
+  nodemailer: { createTransport: (options) => { transportOptions = options; return { sendMail: async (message) => { if (mockMailFailure) throw mockMailFailure; mail = message; } }; } },
   '../mailConfiguration': loadTs('../services/mailConfiguration.ts'),
   './reutersUrl': loadTs('../services/reuters/reutersUrl.ts'),
 });
@@ -166,6 +167,12 @@ async function run() {
     if (originalTimezone === undefined) delete process.env.TZ;
     else process.env.TZ = originalTimezone;
   }
+  mockMailFailure = Object.assign(new Error('recipient@example.invalid fixture-secret'), { code: 'EAUTH', response: 'recipient@example.invalid fixture-secret' });
+  await assert.rejects(realMailer.sendReutersIncrementEmail('test', { us: [], china: [], iran: [] }), (error) => {
+    assert.match(error.message, /EAUTH/);
+    assert.doesNotMatch(error.message + error.stack + JSON.stringify(error), /recipient@example\.invalid|fixture-secret/);
+    return true;
+  });
   console.log('Reuters email date filtering tests passed');
 }
 

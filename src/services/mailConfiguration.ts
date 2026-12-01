@@ -22,3 +22,12 @@ export function getMailAddresses(kind: MailKind) {
     to: required(`${kind}_RECIPIENT_EMAIL`).trim(),
   };
 }
+
+// Never propagate an SMTP response, envelope or credentials into app logs or APIs.
+export function sanitizeMailError(error: unknown): Error {
+  const allowed = new Set(['EAUTH', 'ECONNECTION', 'ETIMEDOUT', 'ESOCKET', 'EENVELOPE', 'EMESSAGE', 'ECONFIG', 'EDNS', 'ECONNREFUSED', 'ETLS', 'EPROTOCOL', 'ESTREAM']);
+  const code = typeof error === 'object' && error !== null && 'code' in error
+    ? (error as { code?: unknown }).code
+    : undefined;
+  return new Error(typeof code === 'string' && allowed.has(code) ? `邮件发送失败 (${code})` : '邮件发送失败');
+}

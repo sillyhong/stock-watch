@@ -11,7 +11,7 @@ loaded.paths = Module._nodeModulePaths(path.dirname(filename));
 loaded._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText, filename);
-const { getMailAddresses, getMailTransportOptions } = loaded.exports;
+const { getMailAddresses, getMailTransportOptions, sanitizeMailError } = loaded.exports;
 const keys = ['STOCK_SMTP_SERVICE', 'STOCK_SMTP_USER', 'STOCK_SMTP_PASSWORD', 'STOCK_SENDER_EMAIL', 'STOCK_RECIPIENT_EMAIL'];
 
 test('mail settings use configured values and have no address or SMTP defaults', () => {
@@ -58,4 +58,16 @@ test('server environment file loads private mail values and preserves explicit o
     for (const key of keys) if (original[key] === undefined) delete process.env[key]; else process.env[key] = original[key];
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+
+test('SMTP errors never expose addresses or credentials in messages, stack or attached properties', () => {
+  const input = Object.assign(new Error('recipient@example.invalid fixture-secret'), { code: 'EAUTH', response: 'recipient@example.invalid fixture-secret' });
+  const safe = sanitizeMailError(input);
+  assert.match(safe.message, /EAUTH/);
+  for (const value of [safe.message, safe.stack, JSON.stringify(safe)]) {
+    assert.doesNotMatch(value, /recipient@example\.invalid|fixture-secret/);
+  }
+  assert.equal(safe.cause, undefined);
+  assert.equal(sanitizeMailError({ code: 'recipient@example.invalid fixture-secret' }).message, '邮件发送失败');
 });

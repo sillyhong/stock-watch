@@ -30,7 +30,7 @@ import { EStockType, EKLT } from "../interface";
 import { getTaskStocks } from "@/services/stockPoolService";
 import { EReqType } from "./config";
 import { getStockMailer } from "./emailNotifier";
-import { getMailAddresses } from "@/services/mailConfiguration";
+import { getMailAddresses, sanitizeMailError } from "@/services/mailConfiguration";
 import { 
   IMainTrendConditionConfig, 
   DEFAULT_MAIN_TREND_CONFIG
@@ -346,8 +346,9 @@ async function sendMainTrendEmailNotification(
     
     console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] 主涨段邮件通知发送成功`);
   } catch (error) {
-    console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] 主涨段邮件发送失败:`, error);
-    throw error;
+    const safeError = sanitizeMailError(error);
+    console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] 主涨段${safeError.message}`);
+    throw safeError;
   }
 }
 

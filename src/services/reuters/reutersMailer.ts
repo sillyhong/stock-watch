@@ -1,7 +1,7 @@
 import nodemailer from 'nodemailer';
 import { IReutersEntriesByRegion } from './types';
 import { normalizeReutersNewsUrl } from './reutersUrl';
-import { getMailAddresses, getMailTransportOptions } from '../mailConfiguration';
+import { getMailAddresses, getMailTransportOptions, sanitizeMailError } from '../mailConfiguration';
 
 function getReutersMailer() {
   return nodemailer.createTransport(getMailTransportOptions('REUTERS'));
@@ -142,10 +142,12 @@ export async function sendReutersIncrementEmail(
   const totalCount = incremental.us.length + incremental.china.length + incremental.iran.length;
 
   const addresses = getMailAddresses('REUTERS');
-  await getReutersMailer().sendMail({
-    from: `[Reuters][Increment]<${addresses.from}>`,
-    to: addresses.to,
-    subject: `[Reuters] ${executedAt} new titles ${totalCount}`,
-    html: generateReutersEmailHtml(executedAt, incremental),
-  });
+  try {
+    await getReutersMailer().sendMail({
+      from: `[Reuters][Increment]<${addresses.from}>`,
+      to: addresses.to,
+      subject: `[Reuters] ${executedAt} new titles ${totalCount}`,
+      html: generateReutersEmailHtml(executedAt, incremental),
+    });
+  } catch (error) { throw sanitizeMailError(error); }
 }
