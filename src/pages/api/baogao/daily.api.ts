@@ -1,7 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import cron from 'node-cron';
 import dayjs from 'dayjs';
-import { QQMail } from '../../utils/emailNotifier';
+import { getStockMailer } from '../../utils/emailNotifier';
 import {
   BAOGAO_DAILY_CALL_LIMIT,
   BaogaoDailyQuotaExceededError,
@@ -582,7 +582,7 @@ async function sendDailyEmail(payload: IDailyEmailPayload): Promise<void> {
   const subject = `报告日报 ${payload.endDate} | 国内${payload.domesticReports.length}篇 / 国外${payload.foreignReports.length}篇${limitSuffix}`;
   const html = generateDailyEmailHtml(payload);
 
-  await QQMail.sendMail({
+  await getStockMailer().sendMail({
     from: RECIPIENT_EMAIL,
     to: RECIPIENT_EMAIL,
     subject,

@@ -10,6 +10,7 @@ const keyPath = process.env.DEPLOY_KEY_PATH || path.join(os.homedir(), 'ssh', 'm
 const remoteRoot = process.env.DEPLOY_REMOTE_DIR || '/root/project/stock-watch';
 const localConfig = path.join(projectRoot, 'config', '.env.production.local');
 const healthUrl = 'http://127.0.0.1:3008/stock/';
+const remoteNodeDir = process.env.DEPLOY_REMOTE_NODE_DIR || '/opt/node-v24.23.0-linux-x64/bin';
 
 function quote(value) {
   return `'${String(value).replace(/'/g, "'\\''")}'`;
@@ -34,6 +35,7 @@ function validate() {
   if (!path.posix.isAbsolute(remoteRoot) || remoteRoot === '/' || remoteRoot.split('/').includes('..')) {
     throw new Error('DEPLOY_REMOTE_DIR must be an absolute directory without .. segments.');
   }
+  if (!path.posix.isAbsolute(remoteNodeDir) || remoteNodeDir.split('/').includes('..')) throw new Error('Invalid DEPLOY_REMOTE_NODE_DIR.');
   if (!fs.existsSync(keyPath)) throw new Error(`SSH private key not found: ${keyPath}`);
   if (run('git', ['status', '--porcelain', '--untracked-files=no'])) {
     console.warn('Warning: local uncommitted changes are not included in the build.');
@@ -49,7 +51,7 @@ function validate() {
   return { branch, commit };
 }
 
-function findNode(version) {
+function findNode(version, pnpmVersion) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Invalid server Node.js version.');
   const candidates = [
     process.env.DEPLOY_NODE_PATH,
@@ -58,13 +60,21 @@ function findNode(version) {
   ].filter(Boolean);
   const node = candidates.find(candidate => fs.existsSync(candidate) && run(candidate, ['--version']) === `v${version}`);
   if (!node) throw new Error(`Install Node.js ${version} locally or set DEPLOY_NODE_PATH to its executable.`);
-  const npm = path.join(path.dirname(node), 'npm');
-  if (!fs.existsSync(npm)) throw new Error(`npm is missing next to ${node}.`);
-  return { node, npm };
+  const pnpm = path.join(path.dirname(node), 'pnpm');
+  if (!fs.existsSync(pnpm) || run(pnpm, ['--version'], { env: { ...process.env, PATH: `${path.dirname(node)}${path.delimiter}${process.env.PATH || ''}` } }) !== pnpmVersion) {
+    throw new Error(`pnpm ${pnpmVersion} is required next to Node.js ${version}.`);
+  }
+  return { node, pnpm };
 }
 
 function main() {
   const { branch, commit } = validate();
+  const manifest = JSON.parse(run('git', ['show', `${commit}:package.json`]));
+  const requiredNode = manifest.engines?.node;
+  const requiredPnpm = manifest.engines?.pnpm;
+  if (!/^\d+\.\d+\.\d+$/.test(requiredNode || '') || !/^\d+\.\d+\.\d+$/.test(requiredPnpm || '') || manifest.packageManager !== `pnpm@${requiredPnpm}`) {
+    throw new Error('Committed package.json must pin Node.js and pnpm versions.');
+  }
   const temporaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stock-watch-deploy-'));
   const temporaryKey = path.join(temporaryDir, 'key');
   const sourceDir = path.join(temporaryDir, 'source');
@@ -98,19 +108,21 @@ function main() {
     };
 
     console.log(`Checking ${user}@${host}:${remoteRoot} (${branch}, ${commit.slice(0, 12)})`);
-    const check = `set -eu; cd ${directory}; ` +
+    const check = `set -eu; PATH=${quote(remoteNodeDir)}:$PATH; export PATH; cd ${directory}; ` +
       `test "$(git symbolic-ref --quiet --short HEAD)" = ${quote(branch)} || { echo 'Server branch differs from local branch' >&2; exit 1; }; ` +
       `test -z "$(git status --porcelain --untracked-files=no)" || { echo 'Server has tracked changes' >&2; exit 1; }; ` +
       `set -- $(git ls-remote --exit-code origin ${quote(`refs/heads/${branch}`)}); ` +
       `test "$1" = ${quote(commit)} || { echo 'Push the local commit before deploying' >&2; exit 1; }; ` +
       `pm2 jlist | node -e ${quote(`let s='';process.stdin.on('data',c=>s+=c);process.stdin.on('end',()=>{const p=JSON.parse(s).find(x=>x.name==='stock-watch');if(!p||p.pm2_env.pm_cwd!==${JSON.stringify(remoteRoot)}){console.error('PM2 stock-watch process or working directory mismatch');process.exit(1)}})`)}; ` +
+      `test "$(node -p 'process.versions.node')" = ${quote(requiredNode)} || { echo 'Server Node.js version mismatch' >&2; exit 1; }; ` +
+      `test "$(pnpm --version)" = ${quote(requiredPnpm)} || { echo 'Server pnpm version mismatch' >&2; exit 1; }; ` +
       'node -p "process.versions.node"; ' +
       `if [ -e ${remoteConfig} ]; then test -s ${remoteConfig} || { echo 'Production config is empty' >&2; exit 1; }; echo config-present; else echo config-missing; fi`;
     const preflight = remote(check).split(/\r?\n/);
     const configStatus = preflight.pop();
     const version = preflight.pop();
     if (!['config-present', 'config-missing'].includes(configStatus)) throw new Error('Unexpected server preflight response.');
-    const { node, npm } = findNode(version);
+    const { node, pnpm } = findNode(version, requiredPnpm);
 
     console.log(`Building commit ${commit.slice(0, 12)} locally with Node.js ${version}.`);
     fs.mkdirSync(sourceDir);
@@ -122,13 +134,18 @@ function main() {
       NODE_ENV: 'production',
       ENABLE_PRODUCTION_SCHEDULERS: 'false',
       NEXT_TELEMETRY_DISABLED: '1',
+      SYSTEM_LOG_CLEANUP_ENABLED: 'false',
+      PNPM_CONFIG_IGNORE_PNPMFILE: 'true',
     };
-    run(npm, ['ci', '--include=dev', '--no-audit', '--no-fund'], { cwd: sourceDir, env: buildEnv, stdio: 'inherit' });
-    run(npm, ['run', 'build'], { cwd: sourceDir, env: buildEnv, stdio: 'inherit' });
+    for (const key of Object.keys(buildEnv)) {
+      if (/^(?:STOCK_|REUTERS_|MYSQL_|FUTU_|SMTP_|BAOGAO_)/.test(key)) delete buildEnv[key];
+    }
+    run(pnpm, ['install', '--frozen-lockfile', '--ignore-scripts', '--ignore-pnpmfile'], { cwd: sourceDir, env: buildEnv, stdio: 'inherit' });
+    run(pnpm, ['run', 'build'], { cwd: sourceDir, env: buildEnv, stdio: 'inherit' });
     if (!fs.existsSync(path.join(sourceDir, '.next', 'BUILD_ID')) || !fs.statSync(path.join(sourceDir, '.next', 'BUILD_ID')).size) {
       throw new Error('Local build did not produce .next/BUILD_ID.');
     }
-    run('tar', ['--no-xattrs', '-czf', releaseArchive, '--exclude=.next/cache', '--exclude=._*', '.next', 'package.json', 'package-lock.json'], {
+    run('tar', ['--no-xattrs', '-czf', releaseArchive, '--exclude=.next/cache', '--exclude=._*', '.next', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml'], {
       cwd: sourceDir,
       env: { ...process.env, COPYFILE_DISABLE: '1' },
     });
@@ -154,19 +171,21 @@ function main() {
     } finally {
       fs.closeSync(archiveFd);
     }
-    const prepare = `set -eu; cd ${directory}; tar -xzf ${qStage}/release.tar.gz -C ${qStage}; ` +
-      `test -s ${qStage}/.next/BUILD_ID; test -s ${qStage}/package-lock.json; ` +
-      `old_lock=$(git show HEAD:package-lock.json | sha256sum | cut -d' ' -f1); ` +
-      `new_lock=$(sha256sum ${qStage}/package-lock.json | cut -d' ' -f1); ` +
-      `if [ "$old_lock" != "$new_lock" ] || [ ! -x node_modules/.bin/next ]; then ` +
+    const prepare = `set -eu; PATH=${quote(remoteNodeDir)}:$PATH; export PATH PNPM_CONFIG_IGNORE_PNPMFILE=true; cd ${directory}; tar -xzf ${qStage}/release.tar.gz -C ${qStage}; ` +
+      `test -s ${qStage}/.next/BUILD_ID; test -s ${qStage}/pnpm-lock.yaml; test -s ${qStage}/pnpm-workspace.yaml; ` +
+      `old_lock=$(git show HEAD:pnpm-lock.yaml | sha256sum | cut -d' ' -f1); ` +
+      `new_lock=$(sha256sum ${qStage}/pnpm-lock.yaml | cut -d' ' -f1); ` +
+      `old_workspace=$(git show HEAD:pnpm-workspace.yaml | sha256sum | cut -d' ' -f1); ` +
+      `new_workspace=$(sha256sum ${qStage}/pnpm-workspace.yaml | cut -d' ' -f1); ` +
+      `if [ "$old_lock" != "$new_lock" ] || [ "$old_workspace" != "$new_workspace" ] || [ ! -x node_modules/.bin/next ]; then ` +
         `available=$(df -Pk . | awk 'END {print $4}'); ` +
         `test "$available" -ge 1048576 || { echo 'At least 1 GiB free is required to prepare new dependencies' >&2; exit 1; }; ` +
-        `npm ci --prefix ${qStage} --include=dev --no-audit --no-fund; ` +
+        `pnpm --dir ${qStage} install --frozen-lockfile --ignore-scripts --ignore-pnpmfile; ` +
       `fi`;
     remote(prepare, { stdio: 'inherit' });
 
     console.log('Switching release and checking application health.');
-    const deploy = `set -eu; cd ${directory}; old_commit=$(git rev-parse HEAD); ` +
+    const deploy = `set -eu; PATH=${quote(remoteNodeDir)}:$PATH; export PATH; cd ${directory}; old_commit=$(git rev-parse HEAD); ` +
       `test -z "$(git status --porcelain --untracked-files=no)" || { echo 'Server has tracked changes' >&2; exit 1; }; ` +
       `had_next=0; had_modules=0; switched_next=0; switched_modules=0; pulled=0; restart_attempted=0; ` +
       `restore() { status=$?; trap - EXIT; set +e; if [ "$status" -ne 0 ]; then ` +

@@ -1,10 +1,15 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { checkAdminAuthorization } from '@/services/adminAuthorization';
 import { getPlatformConfigMetadata, setPlatformConfigValue } from '@/services/platformConfigService';
 
 const IDENTIFIER = /^[A-Za-z0-9_-]{1,100}$/;
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   res.setHeader('Cache-Control', 'no-store');
+  const authorization = checkAdminAuthorization(req.headers.authorization, process.env.STOCK_ADMIN_TOKEN);
+  if (!authorization.ok) {
+    return res.status(authorization.status).json({ message: authorization.message });
+  }
   if (req.method !== 'GET' && req.method !== 'PUT') {
     res.setHeader('Allow', ['GET', 'PUT']);
     return res.status(405).json({ message: 'Method not allowed.' });

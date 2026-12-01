@@ -2,6 +2,12 @@ const fs = require('fs');
 const path = require('path');
 
 const CONFIG_KEYS = new Set([
+  'STOCK_ADMIN_TOKEN',
+  'STOCK_SMTP_USER',
+  'STOCK_SMTP_PASSWORD',
+  'REUTERS_SMTP_USER',
+  'REUTERS_SMTP_PASSWORD',
+  'REUTERS_RECIPIENT_EMAIL',
   'MYSQL_HOST',
   'MYSQL_PORT',
   'MYSQL_DATABASE',

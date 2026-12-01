@@ -29,7 +29,7 @@ import { detectMainTrendBatch, IMainTrendResult } from "./mainTrendProcessor";
 import { EStockType, EKLT } from "../interface";
 import { getTaskStocks } from "@/services/stockPoolService";
 import { EReqType } from "./config";
-import { QQMail } from "./emailNotifier";
+import { getStockMailer } from "./emailNotifier";
 import { 
   IMainTrendConditionConfig, 
   DEFAULT_MAIN_TREND_CONFIG
@@ -335,7 +335,7 @@ async function sendMainTrendEmailNotification(
     const html = generateMainTrendEmailHtml(mainTrendList, currentDate, config);
     
     // 发送邮件
-    await QQMail.sendMail({
+    await getStockMailer().sendMail({
       from: '1175166300@qq.com',
       to: '1175166300@qq.com',
       subject,

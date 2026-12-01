@@ -4,26 +4,21 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 ### Node.js version
 
-项目声明并锁定 Node.js `16.18.0`：
+项目声明并锁定 Node.js `24.23.0` 和 pnpm `11.29.0`：
 
 ```bash
-nvm install 16.18.0
-nvm use 16.18.0
+nvm install 24.23.0
+nvm use 24.23.0
 node --version
 ```
 
-`package.json` 通过 `engines.node` 锁定运行时版本。项目依赖已经按 Node.js `16.18.0` 调整：Next.js 13、React 18、ESLint 8 和 Playwright 1.40。
+`package.json` 声明运行时和包管理器版本；使用 pnpm 锁文件安装依赖。Next.js 13、React 18、ESLint 8 和 Playwright 1.40 已在 Node.js 24 隔离环境构建验证。
 
 First, run the development server:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
+PNPM_CONFIG_IGNORE_PNPMFILE=true pnpm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
@@ -37,9 +32,9 @@ Open [http://localhost:3000](http://localhost:3000) with your browser to see the
 ```bash
 which google-chrome || which chromium
 export EASTMONEY_BROWSER_PATH=/usr/bin/google-chrome
- npm ci
-npm run build
-npm start
+pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
+PNPM_CONFIG_IGNORE_PNPMFILE=true pnpm run build
+PNPM_CONFIG_IGNORE_PNPMFILE=true pnpm start
 ```
 
 如果浏览器路径不是 `/usr/bin/google-chrome`，按 `which` 的实际结果设置 `EASTMONEY_BROWSER_PATH`。`playwright-core` 只负责控制已有浏览器，不会自动下载浏览器。
@@ -119,9 +114,9 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 
 ## 部署到生产服务器
 
-执行 `npm run deploy` 会确认本地提交已推送、服务器分支一致且没有未提交的已跟踪文件，然后在临时目录中检出该提交，使用与服务器完全一致的 Node.js 版本安装依赖并在本地构建。脚本将产物上传服务器；仅当依赖锁文件变更或服务器依赖缺失时，才在服务器的独立暂存目录安装依赖。准备完成后拉取代码、切换产物并执行 `pm2 restart stock-watch`，最后检查 `http://127.0.0.1:3008/stock/`。本地未提交及未跟踪文件不会进入构建。
+执行 `node scripts/deploy.js` 会确认本地提交已推送、服务器分支一致且没有未提交的已跟踪文件，然后在临时目录中检出该提交，使用与服务器完全一致的 Node.js 版本安装依赖并在本地构建。脚本将产物上传服务器；仅当pnpm 锁文件或工作区配置变更、或服务器依赖缺失时，才在服务器的独立暂存目录安装依赖。准备完成后拉取代码、切换产物并执行 `pm2 restart stock-watch`，最后检查 `http://127.0.0.1:3008/stock/`。本地未提交及未跟踪文件不会进入构建。
 
-本地需安装与服务器相同版本的 Node.js 和 npm。脚本默认查找当前 Node 或 `~/.nvm/versions/node/`，也可通过 `DEPLOY_NODE_PATH` 指定 Node 可执行文件。服务器使用部署锁阻止并发部署；中断后若锁未释放，应先确认没有部署进行中再清理 `.deploy-lock`。切换或健康检查失败时尝试恢复原代码、依赖和构建产物；失败暂存目录会保留供排查。需要更新服务器依赖时，部署前要求至少 1 GiB 空间。
+本地需安装与服务器相同版本的 Node.js 和 pnpm。脚本默认查找当前 Node 或 `~/.nvm/versions/node/`，也可通过 `DEPLOY_NODE_PATH` 指定 Node 可执行文件。服务器使用部署锁阻止并发部署；中断后若锁未释放，应先确认没有部署进行中再清理 `.deploy-lock`。切换或健康检查失败时尝试恢复原代码、依赖和构建产物；失败暂存目录会保留供排查。需要更新服务器依赖时，部署前要求至少 1 GiB 空间。
 
 默认服务器为 `root@43.156.33.21`，项目目录为 `/root/project/stock-watch`，SSH 密钥为 `~/ssh/mac.pem`。可通过 `DEPLOY_HOST`、`DEPLOY_USER`、`DEPLOY_REMOTE_DIR` 和 `DEPLOY_KEY_PATH` 修改连接参数。脚本使用已有的 SSH `known_hosts` 校验服务器，并临时复制密钥以满足 OpenSSH 的文件权限要求。
 
@@ -132,3 +127,9 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+### Node.js 24 / pnpm 部署与管理凭证
+
+项目使用 `package.json` 固定的 Node.js 和 pnpm 版本。部署脚本只构建当前 Git 提交，发布前需将分支推送到服务器可访问的远程仓库；本地未提交文件不会发布。服务器保留 `config/.env.production.local`，部署时使用 pnpm 锁文件安装依赖，并在发布失败时恢复上一个版本。
+
+生产配置包含数据库、SMTP 凭证和配置接口的管理令牌。接口鉴权、配置键及凭证轮换见 [平台配置说明](database/README-platform-config.md)。服务器需配置可执行的 Chrome 或通过 `EASTMONEY_BROWSER_PATH` 指定浏览器路径，供东方财富采集的浏览器兜底使用。

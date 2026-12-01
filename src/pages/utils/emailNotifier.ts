@@ -42,14 +42,13 @@ import  nodemailer from 'nodemailer';
 import { EReqType, ERSISuggestion, generateEmailTables } from "./config";
 import { normalSortByStockName, sortByStockName, sortListBySuggestion } from "./sort";
 
-// 创建一个 SMTP 传输对象
-export const QQMail = nodemailer.createTransport({
-  service: 'QQ', // 使用的邮件服务，这里以 QQ 邮箱为例
-  auth: {
-      user: '1175166300@qq.com', // 发件人邮箱地址
-      pass: 'jxidhvesevtciege' // 发件人邮箱的 SMTP 授权码
-  }
-});
+// Resolve credentials only when an email is sent, so builds do not need secrets.
+export function getStockMailer() {
+  const user = process.env.STOCK_SMTP_USER;
+  const pass = process.env.STOCK_SMTP_PASSWORD;
+  if (!user || !pass) throw new Error('Stock SMTP credentials are not configured.');
+  return nodemailer.createTransport({ service: 'qq', auth: { user, pass } });
+}
 // echo '[2025-01-27 13:30] RSI: 22.114 ➜ 建议买入"\,\n"[2025-01-27 14:45] RSI: 23.205 ➜ 建议买入"\,"[2025-01-27 15:00] RSI: 20.604 ➜ 建议买入"' | msmtp -a default 1175166300@qq.com
 
 export const createEmailItem = (item: [string, number], kltDesc: string | undefined, stockLink: string, stockName: string, suggestion: ERSISuggestion, backtestingStr: string = '',currentPriceChange = '', currentTradeStr = '', increaseStr = '') => {
@@ -703,7 +702,7 @@ export const sendRSIEmailNotification = async (params: IEmailNotificationParams)
   };
 
   return new Promise((resolve, reject) => {
-    QQMail.sendMail(mailOptions, (error: unknown) => {
+    getStockMailer().sendMail(mailOptions, (error: unknown) => {
       if (error) {
         console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] 邮件发送失败:`, error);
         reject(error);
