@@ -1,5 +1,6 @@
 import type { ApiTaskDefinition } from "@/config/apiCatalog";
 import type { SchedulerTaskState } from "@/services/schedulerRegistry";
+import type { SchedulerHistoryEntry } from "@/services/schedulerHistory";
 import { withAppBasePath } from "@/services/appPath";
 
 export type ConsoleAction = "immediate" | "start" | "stop";
@@ -101,6 +102,13 @@ export async function fetchSchedulerStatus() {
   return data.data?.tasks ?? [];
 }
 
+export async function fetchSchedulerHistory(taskId: string) {
+  const response = await fetch(withAppBasePath(`/api/scheduler/history?taskId=${encodeURIComponent(taskId)}`), { cache: "no-store" });
+  const result = await parseResponse(response) as { success?: boolean; entries?: SchedulerHistoryEntry[]; error?: string } | null;
+  if (!response.ok || !result?.success) throw new Error(result?.error || "任务历史暂不可用");
+  return result.entries ?? [];
+}
+
 export async function fetchSchedulerStats() {
   const response = await fetch(withAppBasePath("/api/scheduler/stats?days=7"), { cache: "no-store" });
   const data = (await parseResponse(response)) as {
@@ -122,6 +130,8 @@ export async function fetchSchedulerStats() {
 export async function reportSchedulerAction(input: {
   taskId: string;
   action: ConsoleAction | "failure";
+  attemptedAction?: ConsoleAction;
+  historyOnly?: boolean;
   message?: string;
   error?: string;
   durationMs?: number;

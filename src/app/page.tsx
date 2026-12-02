@@ -39,11 +39,13 @@ import {
 import type { ApiTaskDefinition, FeatureCode, IntervalCode } from "@/config/apiCatalog";
 import { apiCatalog, featureOptions, intervalOptions } from "@/config/apiCatalog";
 import type { SchedulerTaskState } from "@/services/schedulerRegistry";
+import type { SchedulerHistoryEntry } from "@/services/schedulerHistory";
 import type { FutuBatchStatus } from "@/services/futuBatchTypes";
 import type { ReutersRegion, ReutersSourceStats } from "@/services/reuters/types";
 import {
   ApiConsoleError,
   fetchSchedulerStats,
+  fetchSchedulerHistory,
   fetchSchedulerStatus,
   invokeApiTask,
   reportSchedulerAction,
@@ -358,6 +360,10 @@ function ApiConsolePage() {
   const [responses, setResponses] = useState<Record<string, TaskResponse>>({});
   const [busyActions, setBusyActions] = useState<Record<string, ConsoleAction | undefined>>({});
   const [drawerTask, setDrawerTask] = useState<ApiTaskDefinition | null>(null);
+  const [history, setHistory] = useState<SchedulerHistoryEntry[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyVersion, setHistoryVersion] = useState(0);
   const [statsSummary, setStatsSummary] = useState<Record<string, number> | null>(null);
   const [serviceError, setServiceError] = useState<string | null>(null);
   const [statsError, setStatsError] = useState<string | null>(null);
@@ -531,9 +537,10 @@ function ApiConsolePage() {
           createdAt: startedAt,
         },
       }));
-      if (!(task.id === "futu-mapping-batch" && action === "immediate")) await reportSchedulerAction({
+      await reportSchedulerAction({
         taskId: task.id,
         action,
+        historyOnly: task.id === "futu-mapping-batch" && action === "immediate",
         message:
           typeof result.data === "object" && result.data !== null && "message" in result.data
             ? String((result.data as { message?: unknown }).message)
@@ -556,13 +563,26 @@ function ApiConsolePage() {
           createdAt: startedAt,
         },
       }));
-      if (!(task.id === "futu-mapping-batch" && action === "immediate")) await reportSchedulerAction({ taskId: task.id, action: "failure", error: details.message });
+      await reportSchedulerAction({ taskId: task.id, action: "failure", attemptedAction: action, historyOnly: task.id === "futu-mapping-batch" && action === "immediate", error: details.message });
       message.error(`${task.title}：${details.message}`);
     } finally {
       setBusyActions((current) => ({ ...current, [task.id]: undefined }));
+      setHistoryVersion((current) => current + 1);
       void refreshData();
     }
   }
+
+  useEffect(() => {
+    if (!drawerTask) return;
+    let cancelled = false;
+    setHistory([]);
+    setHistoryError(null);
+    setHistoryLoading(true);
+    fetchSchedulerHistory(drawerTask.id).then((entries) => { if (!cancelled) setHistory(entries); })
+      .catch((error: unknown) => { if (!cancelled) setHistoryError(error instanceof Error ? error.message : "任务历史暂不可用"); })
+      .finally(() => { if (!cancelled) setHistoryLoading(false); });
+    return () => { cancelled = true; };
+  }, [drawerTask, historyVersion]);
 
   const drawerResponse = drawerTask ? responses[drawerTask.id] : undefined;
   const drawerState = drawerTask
@@ -767,7 +787,27 @@ function ApiConsolePage() {
             )}
 
             <div>
-              <Text strong>最近响应</Text>
+              <Text strong>任务历史</Text>
+              <Paragraph type="secondary">保留最近 30 天，最多显示 100 条；记录手动操作，A 股 30/60 分钟 RSI 也记录定时执行。历史记录从本功能上线后开始保存；定时成功表示行情处理结束，邮件结果请查服务日志。</Paragraph>
+              {historyError && <Alert type="warning" showIcon message={historyError} />}
+              <Spin spinning={historyLoading}>
+                {history.length ? history.map((entry) => (
+                  <Card key={entry.id} size="small" className={styles.responseCard}>
+                    <Space wrap>
+                      <Tag>{entry.action === "scheduled" ? "定时执行" : entry.action === "immediate" ? "立即执行" : entry.action === "start" ? "启动定时" : "停止定时"}</Tag>
+                      <Tag color={entry.outcome === "failure" ? "red" : entry.outcome === "partial" ? "orange" : entry.outcome === "success" ? "green" : "blue"}>{entry.outcome === "failure" ? "失败" : entry.outcome === "partial" ? "部分失败" : entry.outcome === "success" ? (entry.action === "scheduled" ? "成功" : "请求成功") : entry.outcome === "skipped" ? "跳过" : "开始"}</Tag>
+                      <Text>{formatTime(entry.timestamp)}</Text>
+                      {entry.durationMs !== undefined && <Text type="secondary">{entry.durationMs} ms</Text>}
+                    </Space>
+                    {entry.requestStats && <div><Text type="secondary">行情请求 {entry.requestStats.total} · 成功 {entry.requestStats.successful} · 失败 {entry.requestStats.failed}</Text></div>}
+                    {entry.reason && <div><Text type="secondary">{entry.reason}</Text></div>}
+                  </Card>
+                )) : !historyLoading && !historyError ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无历史记录" /> : null}
+              </Spin>
+            </div>
+
+            <div>
+              <Text strong>本次页面会话的最近响应</Text>
               {drawerResponse ? (
                 <Card className={styles.responseCard} size="small">
                   <Space direction="vertical" className={styles.responseMeta}>

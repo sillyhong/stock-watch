@@ -90,7 +90,7 @@ test('启动清单覆盖全部目录任务并只重试失败的注册', async ()
 });
 
 function routeFixture(file, overrides = {}) {
-  const scheduled = [], requests = [], contexts = [];
+  const scheduled = [], requests = [], contexts = [], history = [];
   const fetcher = overrides.fetcher || (async options => { requests.push(options); return { ok: true }; });
   const cron = { schedule: (expression, callback, options) => {
     const task = { expression, callback, options, stops: 0, stop() { this.stops++; } }; scheduled.push(task); return task;
@@ -106,6 +106,7 @@ function routeFixture(file, overrides = {}) {
     '@/services/schedulerService': { __esModule: true, default: service },
     '@/services/models/SchedulerLog': { EJobType: { BACKTREND_30RSI: 'BACKTREND_30RSI', BACKTREND_60RSI: 'BACKTREND_60RSI' }, EMarketType: { A:'A', HK:'HK', US:'US' } },
     '@/services/scheduledWorkQueue': { runScheduledSerial: (_key, work) => work() },
+    '@/services/schedulerHistory': { appendSchedulerHistory: async event => { history.push(event); }, historyFailureReason: () => 'fixture failure' },
   };
   const handler = loadTs(file, mock).default;
   async function call(method, query = {}) {
@@ -114,7 +115,7 @@ function routeFixture(file, overrides = {}) {
     await handler({ method, query, headers: {}, connection: {} }, response);
     return result;
   }
-  return { scheduled, requests, contexts, call };
+  return { scheduled, requests, contexts, history, call };
 }
 
 test('A 股 60 分钟 RSI 注册和停止两个定时器，并跳过重叠触发', async () => {
@@ -170,4 +171,55 @@ test('美股短周期 RSI 防止重复运行并处理采集失败', async () => 
     assert.equal((await task.call('DELETE')).code, 200);
     assert.equal(task.scheduled[0].stops, 1);
   }
+});
+
+
+test('A 股 30/60 分钟定时任务记录执行、重叠跳过和异常，并可完全停止', async () => {
+  for (const interval of ['30', '60']) {
+    let release;
+    const task = routeFixture(`src/pages/api/${interval}-rsi-watch/a.api.ts`, { fetcher: () => new Promise(resolve => { release = resolve; }) });
+    assert.equal((await task.call('GET', { isImmediately: 'false' })).code, 200);
+    await task.call('GET');
+    assert.equal(task.scheduled.length, 2);
+    const running = task.scheduled[0].callback();
+    await task.scheduled[1].callback();
+    release([]); await running;
+    assert.deepEqual(task.history.map(x => x.outcome), ['started', 'skipped', 'success']);
+    assert.ok(task.history.every(x => x.taskId === `rsi-watch-${interval}m-a`));
+    await task.call('DELETE');
+    assert.deepEqual(task.scheduled.map(x => x.stops), [1, 1]);
+    const failed = routeFixture(`src/pages/api/${interval}-rsi-watch/a.api.ts`, { fetcher: async () => { throw new Error('fixture'); } });
+    await failed.call('GET'); await failed.scheduled[0].callback();
+    assert.deepEqual(failed.history.map(x => x.outcome), ['started', 'failure']);
+    assert.equal(failed.history[1].reason, 'fixture failure');
+  }
+});
+
+
+test('定时任务保留行情请求统计并标识部分失败', async () => {
+  for (const interval of ['30', '60']) {
+    const task = routeFixture(`src/pages/api/${interval}-rsi-watch/a.api.ts`, { fetcher: async options => { options.onRequestStats({ total: 10, successful: 8, failed: 2 }); return []; } });
+    await task.call('GET'); await task.scheduled[0].callback();
+    assert.equal(task.history[1].outcome, 'partial');
+    assert.deepEqual(task.history[1].requestStats, { total: 10, successful: 8, failed: 2 });
+  }
+});
+
+test('RSI 处理把实际行情统计传给定时历史，回调失败不影响采集', async () => {
+  const config = { EReqType: { EASY_MONEY: 'EASY' }, ENABLE_DATABASE_STORAGE: false, BATCH_DELAY_RANGE: { min: 0, max: 0 }, PrePullDayConfig: { A: { 30: 5 } } };
+  const mod = loadTs('src/pages/utils/fetchRSIAndSendEmail.ts', {
+    '../interface': { EStockType: { A: 'A' }, EKLT: { DAY: 101, '15M': 15 } },
+    './stockList': { FutuStockLists: {} },
+    '@/services/stockPoolService': { getTaskStocks: async () => ['fixture'] },
+    './config': config,
+    './sort': { sortByStockName: value => value },
+    './dataFetcher': { batchFetchStockData: async () => ({ results: [], totalRequestCount: 3, successfulRequestCount: 2, requestFailures: [{}] }), logRequestStatistics: () => {} },
+    './rsiProcessor': { processRSIDataAsync: async () => ({ rsiDataList: [], buyList: [], sellList: [] }) },
+    './emailNotifier': { sendRSIEmailNotification: async () => {} },
+    './rsiDatabaseSaver': { RSIDatabaseSaver: {} },
+  });
+  let actual;
+  await mod.fetchARSI({ klt: 30, sendEmail: false, onRequestStats: stats => { actual = stats; } });
+  assert.deepEqual(actual, { total: 3, successful: 2, failed: 1 });
+  await assert.doesNotReject(mod.fetchARSI({ klt: 30, sendEmail: false, onRequestStats: () => { throw new Error('fixture'); } }));
 });

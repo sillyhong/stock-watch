@@ -59,7 +59,7 @@
  */
 
 import dayjs, { Dayjs } from "dayjs";
-import { EStockType, EKLT, IFetchUSRSIParams } from "../interface";
+import { EStockType, EKLT, IFetchUSRSIParams, IRequestStats } from "../interface";
 import { IFutuStockInfo } from "../interface/futu";
 import { FutuStockLists } from "./stockList";
 import { getTaskStocks } from "@/services/stockPoolService";
@@ -84,7 +84,8 @@ const prehandleFetch = async ({
   currentDate = dayjs(),
   sendEmail = true,
   klt,
-  isBacktesting = false
+  isBacktesting = false,
+  onRequestStats,
 }: {
   reqType?: EReqType;
   stockType: EStockType;
@@ -92,6 +93,7 @@ const prehandleFetch = async ({
   currentDate?: Dayjs;
   sendEmail?: boolean;
   isBacktesting?: boolean;
+  onRequestStats?: (stats: IRequestStats) => void;
 }) => {
   try {
     // 根据请求类型选择对应的股票列表
@@ -122,6 +124,7 @@ const prehandleFetch = async ({
       stockType,
       klt,
       isBacktesting,
+      onRequestStats,
     });
   } catch (error) {
     console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}][${stockType}][${klt}] 预处理失败:`, error);
@@ -172,7 +175,8 @@ export const fetchRSIAndSendEmail = async ({
   stockType,
   klt = EKLT['15M'],
   isBacktesting = false,
-  batchDelayRange = BATCH_DELAY_RANGE
+  batchDelayRange = BATCH_DELAY_RANGE,
+  onRequestStats,
 }: {
   reqType: EReqType;
   stockLists: (string | IFutuStockInfo)[];
@@ -182,6 +186,7 @@ export const fetchRSIAndSendEmail = async ({
   sendEmail?: boolean;
   isBacktesting?: boolean;
   batchDelayRange?: { min: number, max: number}
+  onRequestStats?: (stats: IRequestStats) => void;
 }) => {
   try {
     // ================================= 数据获取 =================================
@@ -200,6 +205,10 @@ export const fetchRSIAndSendEmail = async ({
 
     // 打印请求统计
     logRequestStatistics(reqType, fetchResult, stockType.toString(), klt);
+    if (onRequestStats) {
+      try { onRequestStats({ total: fetchResult.totalRequestCount, successful: fetchResult.successfulRequestCount, failed: fetchResult.requestFailures.length }); }
+      catch { console.error("[rsi] 记录请求统计失败。"); }
+    }
     if (fetchResult.totalRequestCount > 0 && fetchResult.successfulRequestCount === 0) {
       throw new Error('所有股票行情请求均失败，请检查东方财富和富途兜底日志');
     }

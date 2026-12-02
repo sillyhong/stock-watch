@@ -42,12 +42,15 @@ export const getEKLTDesc = (klt: EKLT) => {
   }
 };
 
+export type IRequestStats = { total: number; successful: number; failed: number };
+
 export interface IFetchUSRSIParams {
   klt: number;
   currentDate?: Dayjs;
   sendEmail?: boolean;
   isBacktesting?: boolean;
   reqType?: EReqType;
+  onRequestStats?: (stats: IRequestStats) => void;
 }
 
 export interface IStockData {

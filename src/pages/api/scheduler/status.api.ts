@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { apiCatalog } from "@/config/apiCatalog";
 import { listSchedulerStates, recordSchedulerAction } from "@/services/schedulerRegistry";
+import { appendSchedulerHistory, historyFailureReason } from "@/services/schedulerHistory";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +14,7 @@ type StatusResponse = {
   error?: string;
 };
 
-export default function handler(req: NextApiRequest, res: NextApiResponse<StatusResponse>) {
+export default async function handler(req: NextApiRequest, res: NextApiResponse<StatusResponse>) {
   if (req.method === "GET") {
     return res.status(200).json({
       success: true,
@@ -25,7 +26,7 @@ export default function handler(req: NextApiRequest, res: NextApiResponse<Status
   }
 
   if (req.method === "POST") {
-    const { taskId, action, message, error, durationMs } = req.body ?? {};
+    const { taskId, action, attemptedAction, historyOnly, message, error, durationMs } = req.body ?? {};
     const validAction = ["immediate", "start", "stop", "failure"].includes(action);
 
     if (typeof taskId !== "string" || !validAction) {
@@ -36,7 +37,7 @@ export default function handler(req: NextApiRequest, res: NextApiResponse<Status
       return res.status(404).json({ success: false, error: "Unknown task" });
     }
 
-    const state = recordSchedulerAction({
+    const state = historyOnly === true ? undefined : recordSchedulerAction({
       taskId,
       action,
       message: typeof message === "string" ? message : undefined,
@@ -44,10 +45,21 @@ export default function handler(req: NextApiRequest, res: NextApiResponse<Status
       durationMs: typeof durationMs === "number" ? durationMs : undefined,
     });
 
+    const historyAction = action === "failure" ? attemptedAction : action;
+    if (["immediate", "start", "stop"].includes(historyAction)) {
+      void appendSchedulerHistory({
+        taskId,
+        action: historyAction,
+        outcome: action === "failure" ? "failure" : "success",
+        ...(typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0 ? { durationMs: Math.min(durationMs, 86_400_000) } : {}),
+        ...(action === "failure" ? { reason: historyFailureReason(error) } : {}),
+      });
+    }
+
     return res.status(200).json({
       success: true,
       data: {
-        tasks: [state],
+        tasks: state ? [state] : [],
         serverTime: new Date().toISOString(),
       },
     });
