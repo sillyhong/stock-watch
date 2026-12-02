@@ -1,6 +1,20 @@
+import { readFileSync } from 'node:fs';
+import { platform } from 'node:os';
 import type { Browser } from 'playwright-core';
 
 const IDLE_CLOSE_MS = 15_000;
+const MIN_AVAILABLE_MEMORY_KIB = 512 * 1024;
+
+export function isBrowserMemoryInsufficient(meminfo: string): boolean {
+  const match = meminfo.match(/^MemAvailable:\s+(\d+)\s+kB$/m);
+  return Boolean(match && Number(match[1]) < MIN_AVAILABLE_MEMORY_KIB);
+}
+
+function isMemoryInsufficient(): boolean {
+  if (platform() !== 'linux') return false;
+  try { return isBrowserMemoryInsufficient(readFileSync('/proc/meminfo', 'utf8')); }
+  catch { return false; }
+}
 type BrowserState = {
   tail: Promise<void>;
   browser: Browser | null;
@@ -34,6 +48,10 @@ export function withEastmoneyBrowser<T>(executablePath: string, work: (browser: 
   return enqueue(async () => {
     if (state.idleTimer) clearTimeout(state.idleTimer);
     state.idleTimer = null;
+    if (isMemoryInsufficient()) {
+      await closeBrowser();
+      throw new Error('EASTMONEY_BROWSER_MEMORY_LOW');
+    }
     if (state.browser && (!state.browser.isConnected() || state.executablePath !== executablePath)) {
       await closeBrowser();
     }
