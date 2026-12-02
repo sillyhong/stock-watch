@@ -23,9 +23,23 @@ test('preview can return labeled F10 data; save failure never writes a file',asy
  }finally{global.fetch=previous}
 });
 test('board list uses fallback on upstream 502 and can serve stale cached data',async()=>{
- const previous=global.fetch,now=Date.now;let called=0;try{global.fetch=async()=>({ok:false,status:502});const api=load('src/pages/api/eastmoney/boards.api.ts',{'@/services/eastmoneyBoardFallback':{loadFallbackBoards:async()=>{called++;if(called>1)throw Error('offline');return {boards:[{code:'BK0459',name:'元件',categories:['行业'],industryLevels:[2]}],conceptDate:'2026-12-02'}}}}).default;
+ const previous=global.fetch,now=Date.now;let called=0;try{global.fetch=async()=>({ok:false,status:502});const api=load('src/pages/api/eastmoney/boards.api.ts',{'@/services/eastmoneyBoardCache':{readBoardCache:async()=>undefined,writeBoardCache:async()=>{}},'@/services/eastmoneyBoardFallback':{loadFallbackBoards:async()=>{called++;if(called>1)throw Error('offline');return {boards:[{code:'BK0459',name:'元件',categories:['行业'],industryLevels:[2]}],conceptDate:'2026-12-02'}}}}).default;
  const a=response();await api({method:'GET'},a);assert.equal(a.statusCode,200);assert.equal(a.body.source,'datacenter');assert.equal(a.body.count,1);
  const b=response();await api({method:'GET'},b);assert.equal(called,1);Date.now=()=>now()+16*60*1000;
  const c=response();await api({method:'GET'},c);assert.equal(c.statusCode,200);assert.equal(c.body.stale,true);assert.equal(c.body.boards[0].code,'BK0459');
  }finally{global.fetch=previous;Date.now=now}
+});
+
+test('disk cache survives restart and ignores corrupted data',async()=>{
+ const os=require('os'),previous=process.cwd(),dir=fs.mkdtempSync(path.join(os.tmpdir(),'stock-board-cache-'));
+ try{process.chdir(dir);const c=load('src/services/eastmoneyBoardCache.ts');const data={boards:[{code:'BK0459',name:'元件',categories:['行业'],industryLevels:[2]}],fetchedAt:Date.now(),source:'datacenter',conceptDate:'2026-12-02'};
+ await c.writeBoardCache(data);assert.deepEqual(await c.readBoardCache(),data);const file=path.join(dir,'var/eastmoney-boards-cache.json');fs.writeFileSync(file,'{"boards":"not-valid"}');assert.equal(await c.readBoardCache(),undefined);
+ }finally{process.chdir(previous);fs.rmSync(dir,{recursive:true,force:true})}
+});
+
+test('stale restored cache returns immediately while the directory refreshes',async()=>{
+ let resolveRefresh,started=false;const old=Date.now()-30*60*1000;const restored={boards:[{code:'BK0459',name:'元件',categories:['行业'],industryLevels:[2]}],fetchedAt:old,source:'datacenter',conceptDate:'2026-12-02'};
+ const prev=global.fetch;try{global.fetch=async()=>({ok:false,status:502});const api=load('src/pages/api/eastmoney/boards.api.ts',{'@/services/eastmoneyBoardCache':{readBoardCache:async()=>restored,writeBoardCache:async()=>{}},'@/services/eastmoneyBoardFallback':{loadFallbackBoards:async()=>{started=true;return new Promise(resolve=>{resolveRefresh=resolve})}}}).default;
+ const a=response();await api({method:'GET'},a);assert.equal(a.statusCode,200);assert.equal(a.body.stale,true);await new Promise(r=>setImmediate(r));assert.equal(started,true);resolveRefresh({boards:restored.boards,conceptDate:'2026-12-02'});await new Promise(r=>setImmediate(r));const b=response();await api({method:'GET'},b);assert.equal(b.body.stale,false);
+ }finally{global.fetch=prev}
 });

@@ -54,3 +54,7 @@ src/pages/data/futu-mappings/
 # Stock scheduler history is runtime data
 /var/scheduler-history/
 /var/scheduler-results/
+
+# Runtime board directory cache
+/var/eastmoney-boards-cache.json
+/var/eastmoney-boards-cache.json.*.tmp

@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { loadFallbackBoards } from '@/services/eastmoneyBoardFallback';
+import { readBoardCache, writeBoardCache, type BoardCache } from '@/services/eastmoneyBoardCache';
 
 type Board = { code: string; name: string; categories: string[]; industryLevels: number[] };
 type BoardItem = { f12?: unknown; f14?: unknown };
@@ -15,9 +16,10 @@ const CATEGORIES = [
   { fs: 'm:90+s:8+f:!50', name: '行业', level: 3 },
   { fs: 'm:90+t:3', name: '概念', level: 0 },
 ];
-type BoardCache = { boards: Board[]; fetchedAt: number; source: 'live' | 'datacenter'; conceptDate?: string | null };
 let cache: BoardCache | undefined;
 let pending: Promise<BoardCache> | undefined;
+let cacheRead: Promise<BoardCache | undefined> | undefined;
+let cacheReadCompleted = false;
 
 async function fetchPage(filter: string, page: number): Promise<{ total: number; items: BoardItem[] }> {
   const params = new URLSearchParams({
@@ -68,17 +70,32 @@ async function loadBoards(): Promise<BoardCache> {
   return { boards: [...boards.values()], fetchedAt: Date.now(), source: 'live' };
 }
 
+function refreshBoards(): Promise<BoardCache> {
+  if (!pending) pending = loadBoards().catch(async () => {
+    const fallback = await loadFallbackBoards();
+    return { ...fallback, fetchedAt: Date.now(), source: 'datacenter' as const };
+  }).then(async fresh => {
+    cache = fresh;
+    await writeBoardCache(fresh).catch(() => undefined);
+    return fresh;
+  }).finally(() => { pending = undefined; });
+  return pending;
+}
+
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'GET') { res.setHeader('Allow', 'GET'); return res.status(405).json({ success: false, error: 'Method not allowed' }); }
+  if (!cache && !cacheReadCompleted) {
+    if (!cacheRead) cacheRead = readBoardCache().finally(() => { cacheReadCompleted = true; cacheRead = undefined; });
+    const restored = await cacheRead;
+    if (!cache && restored) cache = restored;
+  }
+  const stale = Boolean(cache && Date.now() - cache.fetchedAt >= CACHE_MS);
   try {
-    if (!cache || Date.now() - cache.fetchedAt >= CACHE_MS) {
-      if (!pending) pending = loadBoards().catch(async () => { const fallback = await loadFallbackBoards(); return { ...fallback, fetchedAt: Date.now(), source: 'datacenter' as const }; }).finally(() => { pending = undefined; });
-      cache = await pending;
-    }
-    return res.status(200).json({ success: true, count: cache.boards.length, boards: cache.boards, fetchedAt: new Date(cache.fetchedAt).toISOString(), source: cache.source, conceptDate: cache.conceptDate ?? null });
+    if (!cache) cache = await refreshBoards();
+    else if (stale) void refreshBoards().catch(() => undefined);
+    return res.status(200).json({ success: true, count: cache.boards.length, boards: cache.boards, fetchedAt: new Date(cache.fetchedAt).toISOString(), source: cache.source, conceptDate: cache.conceptDate ?? null, stale });
   } catch (error) {
-    if (cache) return res.status(200).json({ success: true, count: cache.boards.length, boards: cache.boards, fetchedAt: new Date(cache.fetchedAt).toISOString(), source: cache.source, conceptDate: cache.conceptDate ?? null, stale: true });
     return res.status(502).json({ success: false, error: error instanceof Error ? error.message : '获取板块列表失败' });
   }
 }
