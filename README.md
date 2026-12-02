@@ -37,7 +37,20 @@ PNPM_CONFIG_IGNORE_PNPMFILE=true pnpm run build
 PNPM_CONFIG_IGNORE_PNPMFILE=true pnpm start
 ```
 
-如果浏览器路径不是 `/usr/bin/google-chrome`，按 `which` 的实际结果设置 `EASTMONEY_BROWSER_PATH`。`playwright-core` 只负责控制已有浏览器，不会自动下载浏览器。 stock-watch 会复用同一个浏览器进程并串行执行东方财富浏览器操作；每次使用独立上下文，空闲 15 秒后关闭浏览器，以降低内存峰值。
+如果浏览器路径不是 `/usr/bin/google-chrome`，按 `which` 的实际结果设置 `EASTMONEY_BROWSER_PATH`。`playwright-core` 只负责控制已有浏览器，不会自动下载浏览器。
+
+东方财富的股票行情处理默认每批 8 只，主要通过 HTTP 请求；Cookie 不存在或过期时会用 Chrome 刷新，接口失败时也可能通过 Chrome 兜底。浏览器操作共享一个 Chrome 实例，每次使用独立上下文；默认同时处理 1 个页面，其他操作排队。Chrome 空闲 15 秒后关闭。
+
+以下参数可放在 `config/.env.production.local`（本地为 `config/.env.development.local`），重启服务后生效；已有进程环境变量优先：
+
+| 参数 | 默认值 | 范围 | 含义 |
+| --- | ---: | ---: | --- |
+| `EASTMONEY_BROWSER_IDLE_MS` | 15000 | 0–3600000 | Chrome 空闲关闭时间（毫秒）；0 表示操作结束后立即关闭 |
+| `EASTMONEY_BROWSER_PAGE_CONCURRENCY` | 1 | 1–8 | 同一 Chrome 实例内同时执行的页面操作数 |
+| `EASTMONEY_BROWSER_QUEUE_TIMEOUT_MS` | 300000 | 1000–3600000 | 等待浏览器操作槽位的最长时间（毫秒） |
+| `EASTMONEY_STOCK_BATCH_SIZE` | 8 | 1–50 | 每批并发处理的股票数量 |
+
+配置必须是范围内的整数；无效值会记录不含配置内容的提示并回退默认值。排队超时只计算等待时间，不包括已开始的浏览器操作；超时的请求会从队列移除，后续不会偷偷执行，并按现有错误处理或行情兜底流程处理。浏览器和队列均按 stock-watch 进程隔离。
 
 ## Eastmoney board stocks
 

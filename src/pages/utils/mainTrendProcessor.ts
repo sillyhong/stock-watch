@@ -18,6 +18,7 @@ import { a_beijiaosuo_cn } from '../data/astock/beijiaosuo';
 import { EStockType } from '../interface';
 import { fetchFutuKlines, futuFallbackEnabled } from '@/services/futuQuoteService';
 import { withEastmoneyBrowser } from '@/services/eastmoneyBrowser';
+import { getEastmoneyStockBatchSize } from '@/services/eastmoneyConfig';
 
 /**
  * 主涨段检测结果
@@ -94,6 +95,7 @@ function isEastmoneyCircuitBreakError(error: unknown): boolean {
   ].join(' ');
   return (
     errorText.includes(EASTMONEY_CIRCUIT_BREAK_ERROR) ||
+    errorText.includes('EASTMONEY_BROWSER_QUEUE_TIMEOUT') ||
     errorText.includes('socket hang up') ||
     errorText.includes('ECONNRESET') ||
     errorText.includes('ECONNABORTED') ||
@@ -338,6 +340,7 @@ async function fetchStockData(
             if (!data?.klines?.length) throw new Error('东方财富返回空 K 线');
             return data;
           } catch (browserError) {
+            if (browserError instanceof Error && browserError.message === 'EASTMONEY_BROWSER_QUEUE_TIMEOUT') throw browserError;
             lastError = browserError;
             continue;
           }
@@ -768,8 +771,8 @@ export async function detectMainTrendBatch(
   
   const results: IMainTrendResult[] = [];
   
-  // 限流后要立即熔断，使用单只串行执行避免继续放大请求
-  const batchSize = 8;
+  // 股票请求按批并发，浏览器操作由独立队列限制。
+  const batchSize = getEastmoneyStockBatchSize();
   for (let i = 0; i < stocks.length; i += batchSize) {
     if (isEastmoneyCircuitOpen() && !futuFallbackEnabled()) {
       console.warn('东方财富请求已熔断，停止后续主涨段检测');
