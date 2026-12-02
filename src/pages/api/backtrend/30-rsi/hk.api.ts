@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import cron from 'node-cron';
+import { runScheduledSerial } from '@/services/scheduledWorkQueue';
 import isEmpty from "lodash/isEmpty";
 import { fetchHKRSI } from '@/pages/utils/fetchRSIAndSendEmail';
 import dayjs from 'dayjs';
@@ -18,7 +19,7 @@ async function executeScheduledHKBacktrendTask(): Promise<unknown[] | null> {
     jobType: EJobType.BACKTREND_30RSI,
     marketType: EMarketType.HK,
     apiPath: '/api/backtrend/30-rsi/hk',
-    cronExpression: '13 17 * * 1-5',
+    cronExpression: '20 17 * * 1-5',
     isManual: false,
   };
 
@@ -37,6 +38,7 @@ async function executeScheduledHKBacktrendTask(): Promise<unknown[] | null> {
       if (hkResult) results.push(hkResult);
     } catch (error) {
       console.error('港股30分钟RSI回测请求失败:', error);
+      throw error;
     }
 
     console.log('✅ 港股30分钟RSI回测定时任务执行完成');
@@ -72,7 +74,8 @@ async function executeManualHKBacktrendTask(triggeredBy?: string): Promise<unkno
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const clientIP = req.headers['x-forwarded-for'] || req.connection.remoteAddress || 'unknown';
-  const isImmediately = req.query?.isImmediately || false
+  const immediateValue = Array.isArray(req.query?.isImmediately) ? req.query.isImmediately[0] : req.query?.isImmediately;
+  const isImmediately = immediateValue === 'true' || immediateValue === '1';
 
   let rsiData: unknown;
   if (req.method === 'GET') {
@@ -85,7 +88,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         
         HbacktrendTask = cron.schedule('20 17 * * 1-5', async () => {
           try {
-            await executeScheduledHKBacktrendTask();
+            await runScheduledSerial('backtest:HK', executeScheduledHKBacktrendTask);
           } catch (error) {
             console.error('❌ 港股30分钟RSI回测定时任务执行失败:', error);
           }
@@ -110,7 +113,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         monitoring: {
           enabled: true,
           job_name: SchedulerService.generateJobName(EJobType.BACKTREND_30RSI, EMarketType.HK),
-          cron_description: SchedulerService.getCronDescription('13 17 * * 1-5')
+          cron_description: SchedulerService.getCronDescription('20 17 * * 1-5')
         }
       });
 

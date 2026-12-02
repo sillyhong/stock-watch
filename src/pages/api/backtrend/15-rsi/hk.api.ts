@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import cron from 'node-cron';
+import { runScheduledSerial } from '@/services/scheduledWorkQueue';
 import isEmpty from "lodash/isEmpty";
 import { fetchHKRSI } from '@/pages/utils/fetchRSIAndSendEmail';
 import dayjs from 'dayjs';
@@ -72,7 +73,8 @@ async function executeManualHKBacktrendTask(triggeredBy?: string): Promise<unkno
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const clientIP = req.headers['x-forwarded-for'] || req.connection.remoteAddress || 'unknown';
-  const isImmediately = req.query?.isImmediately || false
+  const immediateValue = Array.isArray(req.query?.isImmediately) ? req.query.isImmediately[0] : req.query?.isImmediately;
+  const isImmediately = immediateValue === 'true' || immediateValue === '1';
   
   if (req.method === 'GET') {
     let rsiData: unknown;
@@ -85,7 +87,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         
         HbacktrendTask = cron.schedule('3 17 * * 1-5', async () => {
           try {
-            await executeScheduledHKBacktrendTask();
+            await runScheduledSerial('backtest:HK', executeScheduledHKBacktrendTask);
           } catch (error) {
             console.error('❌ 港股15分钟RSI回测定时任务执行失败:', error);
           }

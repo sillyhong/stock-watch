@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { headers } from 'next/headers';
 import cron from 'node-cron';
+import { runScheduledSerial } from '@/services/scheduledWorkQueue';
 import isEmpty from "lodash/isEmpty";
 import { fetchARSI } from '@/pages/utils/fetchRSIAndSendEmail';
 import dayjs from 'dayjs';
@@ -20,7 +21,7 @@ async function executeScheduledBacktrendTask(): Promise<unknown[] | null> {
     jobType: EJobType.BACKTREND_30RSI,
     marketType: EMarketType.A,
     apiPath: '/api/backtrend/30-rsi/a',
-    cronExpression: '50 16 * * 1-5',
+    cronExpression: '56 16 * * 1-5',
     isManual: false,
   };
 
@@ -87,7 +88,8 @@ async function executeManualBacktrendTask(triggeredBy?: string): Promise<unknown
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const clientIP = req.headers['x-forwarded-for'] || req.connection.remoteAddress || 'unknown';
-  const isImmediately = req.query?.isImmediately || false
+  const immediateValue = Array.isArray(req.query?.isImmediately) ? req.query.isImmediately[0] : req.query?.isImmediately;
+  const isImmediately = immediateValue === 'true' || immediateValue === '1';
   if (req.method === 'GET') {
     let rsiData: unknown;
     console.log('isEmpty(A30BackTrendTask)', isEmpty(A30BackTrendTask));
@@ -98,7 +100,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         
         A30BackTrendTask = cron.schedule('56 16 * * 1-5', async () => {
           try {
-            await executeScheduledBacktrendTask();
+            await runScheduledSerial('backtest:A', executeScheduledBacktrendTask);
           } catch (error) {
             console.error('❌ A股30分钟RSI回测定时任务执行失败:', error);
           }
@@ -122,7 +124,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         monitoring: {
           enabled: true,
           job_name: SchedulerService.generateJobName(EJobType.BACKTREND_30RSI, EMarketType.A),
-          cron_description: SchedulerService.getCronDescription('50 16 * * 1-5')
+          cron_description: SchedulerService.getCronDescription('56 16 * * 1-5')
         }
       });
 

@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import cron from "node-cron";
+import { runScheduledSerial } from "@/services/scheduledWorkQueue";
 import dayjs from "dayjs";
 import { fetchAMainTrend } from "@/pages/utils/fetchMainTrendAndSendEmail";
 import { EReqType } from "@/pages/utils/config";
@@ -113,7 +114,7 @@ export default async function mainTrendHandler(req: NextApiRequest, res: NextApi
         key,
         cron.schedule(cronExpressions[key], async () => {
           try {
-            await executeTask(key, config, false);
+            await runScheduledSerial(`main-trend:${market}`, () => executeTask(key, config, false));
           } catch (error) {
             console.error(`[main-trend:${key}] scheduled task failed`, error);
           }

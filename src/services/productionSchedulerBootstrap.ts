@@ -5,7 +5,7 @@ const INITIAL_DELAY_MS = 3_000;
 const RETRY_DELAY_MS = 15_000;
 const REQUEST_TIMEOUT_MS = 10_000;
 
-const schedulerEndpoints = [
+export const productionSchedulerEndpoints = [
   "/api/30-rsi-watch/hk",
   "/api/15-rsi-watch/hk",
   "/api/5-rsi-watch/hk",
@@ -27,6 +27,19 @@ const schedulerEndpoints = [
   "/api/baogao/daily",
   "/api/reuters",
   "/api/futu/mapping-batch",
+  "/api/5-rsi-watch/us",
+  "/api/30-rsi-watch/us",
+  "/api/60-rsi-watch/a",
+  "/api/day-rise/hk/60m",
+  "/api/day-rise/us/60m",
+  "/api/day-rise/a/30m",
+  "/api/day-rise/hk/30m",
+  "/api/day-rise/us/30m",
+  "/api/backtrend/30-rsi/hk",
+  "/api/backtrend/30-rsi/us",
+  "/api/backtrend/60-rsi/a",
+  "/api/backtrend/60-rsi/hk",
+  "/api/backtrend/60-rsi/us",
 ] as const;
 
 type BootstrapState = {
@@ -37,6 +50,8 @@ type BootstrapState = {
 const globalState = globalThis as typeof globalThis & {
   __stockWatchProductionSchedulerBootstrap?: BootstrapState;
 };
+
+const pendingEndpoints = new Set<string>(productionSchedulerEndpoints);
 
 const state: BootstrapState =
   globalState.__stockWatchProductionSchedulerBootstrap ?? { started: false };
@@ -94,9 +109,10 @@ async function registerEndpoint(endpoint: string): Promise<void> {
 async function registerAllEndpoints(): Promise<boolean> {
   let failed = false;
 
-  for (const endpoint of schedulerEndpoints) {
+  for (const endpoint of pendingEndpoints) {
     try {
       await registerEndpoint(endpoint);
+      pendingEndpoints.delete(endpoint);
     } catch (error) {
       failed = true;
       console.error(
@@ -115,7 +131,7 @@ async function bootstrap(): Promise<void> {
   const succeeded = await registerAllEndpoints();
   if (succeeded) {
     console.info(
-      `[production-schedulers] registered ${schedulerEndpoints.length} timer endpoints`,
+      `[production-schedulers] registered ${productionSchedulerEndpoints.length} timer endpoints`,
     );
     return;
   }

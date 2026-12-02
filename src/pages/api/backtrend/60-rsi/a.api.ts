@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import cron from 'node-cron';
+import { runScheduledSerial } from '@/services/scheduledWorkQueue';
 import isEmpty from "lodash/isEmpty";
 import { fetchARSI } from '@/pages/utils/fetchRSIAndSendEmail';
 import dayjs from 'dayjs';
@@ -52,6 +53,7 @@ async function executeScheduledBacktrendTask(): Promise<unknown[] | null> {
       if (easyMoneyResult) results.push(easyMoneyResult);
     } catch (error) {
       console.error('EASY_MONEY 60分钟RSI回测请求失败:', error);
+      throw error;
     }
 
     console.log('✅ A股60分钟RSI回测定时任务执行完成');
@@ -86,7 +88,8 @@ async function executeManualBacktrendTask(triggeredBy?: string): Promise<unknown
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const clientIP = req.headers['x-forwarded-for'] || req.connection.remoteAddress || 'unknown';
-  const isImmediately = req.query?.isImmediately || false
+  const immediateValue = Array.isArray(req.query?.isImmediately) ? req.query.isImmediately[0] : req.query?.isImmediately;
+  const isImmediately = immediateValue === 'true' || immediateValue === '1';
   
   if (req.method === 'GET') {
     let rsiData: unknown;
@@ -98,7 +101,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         
         A60BackTrendTask = cron.schedule('56 16 * * 1-5', async () => {
           try {
-            await executeScheduledBacktrendTask();
+            await runScheduledSerial('backtest:A', executeScheduledBacktrendTask);
           } catch (error) {
             console.error('❌ A股60分钟RSI回测定时任务执行失败:', error);
           }
@@ -122,7 +125,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         monitoring: {
           enabled: true,
           job_name: SchedulerService.generateJobName(EJobType.BACKTREND_60RSI, EMarketType.A),
-          cron_description: SchedulerService.getCronDescription('50 16 * * 1-5')
+          cron_description: SchedulerService.getCronDescription('56 16 * * 1-5')
         }
       });
 

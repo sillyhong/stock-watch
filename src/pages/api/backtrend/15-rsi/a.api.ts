@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import cron from 'node-cron';
+import { runScheduledSerial } from '@/services/scheduledWorkQueue';
 import isEmpty from "lodash/isEmpty";
 import { fetchARSI } from '@/pages/utils/fetchRSIAndSendEmail';
 import dayjs from 'dayjs';
@@ -88,7 +89,8 @@ async function executeManualBacktrendTask(triggeredBy?: string): Promise<unknown
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const clientIP = req.headers['x-forwarded-for'] || req.connection.remoteAddress || 'unknown';
-  const isImmediately = req.query?.isImmediately || false
+  const immediateValue = Array.isArray(req.query?.isImmediately) ? req.query.isImmediately[0] : req.query?.isImmediately;
+  const isImmediately = immediateValue === 'true' || immediateValue === '1';
   
   if (req.method === 'GET') {
     console.log('isEmpty(ATBackTrendask)', isEmpty(ATBackTrendask));
@@ -100,7 +102,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         
         ATBackTrendask = cron.schedule('50 16 * * 1-5', async () => {
           try {
-            await executeScheduledBacktrendTask();
+            await runScheduledSerial('backtest:A', executeScheduledBacktrendTask);
           } catch (error) {
             console.error('❌ A股15分钟RSI回测定时任务执行失败:', error);
           }

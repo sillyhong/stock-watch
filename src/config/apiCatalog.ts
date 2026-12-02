@@ -223,7 +223,7 @@ export const apiCatalog: ApiTaskDefinition[] = [
     title: "60分钟 RSI 回测",
     interval: "BACKTREND",
     feature: "RSI",
-    route: "/api/backtrend/60-rsi%20/:market",
+    route: "/api/backtrend/60-rsi/:market",
     purpose: "执行 60 分钟 RSI 历史回测。",
   }),
   {

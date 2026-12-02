@@ -135,3 +135,9 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 生产配置包含数据库、SMTP 凭证和配置接口的管理令牌。接口鉴权、配置键及凭证轮换见 [平台配置说明](database/README-platform-config.md)。服务器需配置可执行的 Chrome 或通过 `EASTMONEY_BROWSER_PATH` 指定浏览器路径，供东方财富采集的浏览器兜底使用。
 
 邮件地址、SMTP 服务类型和凭证均从 `config/.env.production.local`（生产）或 `config/.env.development.local`（开发）读取。模板与键名参见 [`config/.env.example`](config/.env.example) 和 [平台配置说明](database/README-platform-config.md)；真实配置文件不会提交到 Git。
+
+## 生产定时任务
+
+生产服务启动后自动注册 API 任务目录中的 34 项定时任务（设置 `ENABLE_PRODUCTION_SCHEDULERS=false` 可关闭自动注册）。注册只启动定时器，不会立即采集或发送邮件；注册失败时只重试失败项。管理页的 `RUNNING` 表示定时器已注册，不代表最近一次业务执行成功，应结合任务执行日志检查数据源与邮件结果。
+
+原有触发时间和时区保持不变。同一市场的定时回测和同一市场的主涨段任务分别串行执行，前一项未结束时后续任务排队；美股 5/30 分钟 RSI 和 A 股 60 分钟 RSI 在上一次尚未结束时跳过重叠触发。排队仅保存在当前进程内，服务重启会丢失尚未开始执行的排队任务。60 分钟回测的地址为 `/api/backtrend/60-rsi/{a,hk,us}`。

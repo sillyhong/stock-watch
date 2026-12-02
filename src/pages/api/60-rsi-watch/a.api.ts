@@ -15,16 +15,24 @@ const executeRSIWithFallback = (klt: EKLT, currentDate: dayjs.Dayjs) =>
 let ATask: cron.ScheduledTask | null = null;
 let AMorningTask: cron.ScheduledTask | null = null;
 let rsiData: unknown;
+let scheduledRunInFlight = false;
+
+async function runScheduledRSI() {
+  if (scheduledRunInFlight) { console.warn("[60-rsi-watch:a] 上次任务仍在执行，跳过本次重叠触发。"); return; }
+  scheduledRunInFlight = true;
+  try { await executeRSIWithFallback(EKLT['60M'], dayjs()); } finally { scheduledRunInFlight = false; }
+}
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method === 'GET') {
-    const isImmediately = req.query?.isImmediately || false
+    const immediateValue = Array.isArray(req.query?.isImmediately) ? req.query.isImmediately[0] : req.query?.isImmediately;
+    const isImmediately = immediateValue === 'true' || immediateValue === '1';
     if (isEmpty(ATask)) {
       ATask = cron.schedule('*/30 10-15 * * 1-5', async ()=>{
         try {
-          await executeRSIWithFallback(EKLT['60M'], dayjs());
+          await runScheduledRSI();
         } catch (error) {
-          console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] 15分钟RSI任务执行失败:`, error);
+          console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] 60分钟RSI任务执行失败:`, error);
         }
       }, {
         timezone: "Asia/Shanghai",
@@ -35,7 +43,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if(isEmpty(AMorningTask)) {
       AMorningTask = cron.schedule('25 9 * * 1-5', async ()=>{
         try {
-          await executeRSIWithFallback(EKLT['60M'], dayjs());
+          await runScheduledRSI();
         } catch (error) {
           console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] 早盘RSI任务执行失败:`, error);
         }
@@ -52,9 +60,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     res.status(200).json({ message: 'Cron job set to check A RSI every 30 minutes.', data: rsiData });
   } else if (req.method === 'DELETE') {
-    if (ATask) {
-      ATask.stop();
+    if (ATask || AMorningTask) {
+      ATask?.stop();
+      AMorningTask?.stop();
       ATask = null;
+      AMorningTask = null;
       res.status(200).json({ message: 'Cron job has been stopped.' });
     } else {
       res.status(400).json({ message: 'Cron job is not running.' });

@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import cron from 'node-cron';
+import { runScheduledSerial } from '@/services/scheduledWorkQueue';
 import isEmpty from "lodash/isEmpty";
 import { fetchUSRSI } from '@/pages/utils/fetchRSIAndSendEmail';
 import dayjs from 'dayjs';
@@ -11,24 +12,24 @@ export const dynamic = 'force-dynamic';
 
 let USBacktrendTask: cron.ScheduledTask | null = null;
 
-// 定时器执行函数（15分钟RSI回测）
+// 定时器执行函数（60分钟RSI回测）
 async function executeScheduledUSBacktrendTask(): Promise<unknown[] | null> {
   const context: ISchedulerContext = {
-    jobName: SchedulerService.generateJobName(EJobType.BACKTREND_15RSI, EMarketType.US),
-    jobType: EJobType.BACKTREND_15RSI,
+    jobName: SchedulerService.generateJobName(EJobType.BACKTREND_60RSI, EMarketType.US),
+    jobType: EJobType.BACKTREND_60RSI,
     marketType: EMarketType.US,
-    apiPath: '/api/backtrend/30-rsi/us',
+    apiPath: '/api/backtrend/60-rsi/us',
     cronExpression: '14 17 * * 1-5',
     isManual: false,
   };
 
   return await SchedulerService.executeWithLogging(context, async () => {
-    console.log('🚀 开始执行美股15分钟RSI回测定时任务...');
+    console.log('🚀 开始执行美股60分钟RSI回测定时任务...');
     
     const results: unknown[] = [];
     
     try {
-      // 执行美股15分钟RSI回测请求
+      // 执行美股60分钟RSI回测请求
       const usResult = await fetchUSRSI({
         klt: EKLT['60M'],
         currentDate: dayjs(),
@@ -36,10 +37,11 @@ async function executeScheduledUSBacktrendTask(): Promise<unknown[] | null> {
       });
       if (usResult) results.push(usResult);
     } catch (error) {
-      console.error('美股15分钟RSI回测请求失败:', error);
+      console.error('美股60分钟RSI回测请求失败:', error);
+      throw error;
     }
 
-    console.log('✅ 美股15分钟RSI回测定时任务执行完成');
+    console.log('✅ 美股60分钟RSI回测定时任务执行完成');
     return results;
   });
 }
@@ -47,17 +49,17 @@ async function executeScheduledUSBacktrendTask(): Promise<unknown[] | null> {
 // 手动执行函数（带监控）
 async function executeManualUSBacktrendTask(triggeredBy?: string): Promise<unknown> {
   const context: ISchedulerContext = {
-    jobName: SchedulerService.generateJobName(EJobType.BACKTREND_15RSI, EMarketType.US),
-    jobType: EJobType.BACKTREND_15RSI,
+    jobName: SchedulerService.generateJobName(EJobType.BACKTREND_60RSI, EMarketType.US),
+    jobType: EJobType.BACKTREND_60RSI,
     marketType: EMarketType.US,
-    apiPath: '/api/backtrend/30-rsi/us',
+    apiPath: '/api/backtrend/60-rsi/us',
     cronExpression: '14 17 * * 1-5',
     isManual: true,
     triggeredBy,
   };
 
   return await SchedulerService.executeWithLogging(context, async () => {
-    console.log('🔧 开始手动执行美股15分钟RSI回测任务...');
+    console.log('🔧 开始手动执行美股60分钟RSI回测任务...');
     
     const result = await fetchUSRSI({
       klt: EKLT['60M'],
@@ -65,14 +67,15 @@ async function executeManualUSBacktrendTask(triggeredBy?: string): Promise<unkno
       isBacktesting: true
     });
 
-    console.log('✅ 美股15分钟RSI回测手动任务执行完成');
+    console.log('✅ 美股60分钟RSI回测手动任务执行完成');
     return result;
   });
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const clientIP = req.headers['x-forwarded-for'] || req.connection.remoteAddress || 'unknown';
-  const isImmediately = req.query?.isImmediately || false
+  const immediateValue = Array.isArray(req.query?.isImmediately) ? req.query.isImmediately[0] : req.query?.isImmediately;
+  const isImmediately = immediateValue === 'true' || immediateValue === '1';
   
   if (req.method === 'GET') {
     console.log('isEmpty(USBacktrendTask)', isEmpty(USBacktrendTask));
@@ -80,20 +83,20 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     try {
       // 创建定时任务（如果不存在）
       if (isEmpty(USBacktrendTask)) {
-        console.log('📅 创建美股15分钟RSI回测定时任务...');
+        console.log('📅 创建美股60分钟RSI回测定时任务...');
         
         USBacktrendTask = cron.schedule('14 17 * * 1-5', async () => {
           try {
-            await executeScheduledUSBacktrendTask();
+            await runScheduledSerial('backtest:US', executeScheduledUSBacktrendTask);
           } catch (error) {
-            console.error('❌ 美股15分钟RSI回测定时任务执行失败:', error);
+            console.error('❌ 美股60分钟RSI回测定时任务执行失败:', error);
           }
         }, {
           timezone: "Asia/Shanghai",
           scheduled: true
         });
 
-        console.log('✅ 美股15分钟RSI回测定时任务创建成功，将在工作日17:04执行');
+        console.log('✅ 美股60分钟RSI回测定时任务创建成功，将在工作日17:14执行');
       }
       
       // 执行手动任务
@@ -102,22 +105,22 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
 
       res.status(200).json({ 
-        message: 'Cron job set to US [30]RSI backtrend every workday',
+        message: 'Cron job set to US [60]RSI backtrend every workday',
         schedule: '工作日 17:14',
         market: '美股',
-        task_type: '15分钟RSI回测',
+        task_type: '60分钟RSI回测',
         data: rsiData,
         monitoring: {
           enabled: true,
-          job_name: SchedulerService.generateJobName(EJobType.BACKTREND_15RSI, EMarketType.US),
+          job_name: SchedulerService.generateJobName(EJobType.BACKTREND_60RSI, EMarketType.US),
           cron_description: SchedulerService.getCronDescription('14 17 * * 1-5')
         }
       });
 
     } catch (error) {
-      console.error('❌ 美股15分钟RSI回测API执行失败:', error);
+      console.error('❌ 美股60分钟RSI回测API执行失败:', error);
       res.status(500).json({ 
-        message: 'Failed to execute US 15RSI backtrend task',
+        message: 'Failed to execute US 60RSI backtrend task',
         error: error instanceof Error ? error.message : String(error)
       });
     }
@@ -126,7 +129,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (USBacktrendTask) {
       USBacktrendTask.stop();
       USBacktrendTask = null;
-      console.log('🛑 美股15分钟RSI回测定时任务已停止');
+      console.log('🛑 美股60分钟RSI回测定时任务已停止');
       res.status(200).json({ message: 'Cron job has been stopped.' });
     } else {
       res.status(400).json({ message: 'Cron job is not running.' });
