@@ -6,7 +6,7 @@ export const SCHEDULER_HISTORY_DAYS = 30;
 export const SCHEDULER_HISTORY_LIMIT = 100;
 const MAX_HISTORY_FILE_BYTES = 1024 * 1024;
 
-type HistoryAction = "start" | "stop" | "immediate" | "scheduled";
+type HistoryAction = "start" | "stop" | "immediate" | "manual-run" | "scheduled";
 type HistoryOutcome = "started" | "success" | "partial" | "failure" | "skipped";
 export type SchedulerHistoryEntry = {
   id: string;
@@ -46,7 +46,7 @@ function isEntry(value: unknown): value is SchedulerHistoryEntry {
   const item = value as Partial<SchedulerHistoryEntry>;
   return typeof item.id === "string" && typeof item.taskId === "string" &&
     typeof item.timestamp === "string" && Number.isFinite(Date.parse(item.timestamp)) &&
-    ["start", "stop", "immediate", "scheduled"].includes(item.action || "") &&
+    ["start", "stop", "immediate", "manual-run", "scheduled"].includes(item.action || "") &&
     ["started", "success", "partial", "failure", "skipped"].includes(item.outcome || "");
 }
 

@@ -106,6 +106,7 @@ function routeFixture(file, overrides = {}) {
     '@/services/schedulerService': { __esModule: true, default: service },
     '@/services/models/SchedulerLog': { EJobType: { BACKTREND_30RSI: 'BACKTREND_30RSI', BACKTREND_60RSI: 'BACKTREND_60RSI' }, EMarketType: { A:'A', HK:'HK', US:'US' } },
     '@/services/scheduledWorkQueue': { runScheduledSerial: (_key, work) => work() },
+    '@/services/manualRsiResult': { saveManualRsiResult: async () => {} },
     '@/services/schedulerHistory': { appendSchedulerHistory: async event => { history.push(event); }, historyFailureReason: () => 'fixture failure' },
   };
   const handler = loadTs(file, mock).default;
@@ -222,4 +223,46 @@ test('RSI 处理把实际行情统计传给定时历史，回调失败不影响�
   await mod.fetchARSI({ klt: 30, sendEmail: false, onRequestStats: stats => { actual = stats; } });
   assert.deepEqual(actual, { total: 3, successful: 2, failed: 1 });
   await assert.doesNotReject(mod.fetchARSI({ klt: 30, sendEmail: false, onRequestStats: () => { throw new Error('fixture'); } }));
+});
+
+test('A 股长时间手动任务后台执行，返回 202，禁止重复并记录完成结果', async () => {
+  for (const interval of ['30', '60']) {
+    let release, options;
+    const task = routeFixture(`src/pages/api/${interval}-rsi-watch/a.api.ts`, { fetcher: input => { options = input; return new Promise(resolve => { release = resolve; }); } });
+    const result = await task.call('GET', { isImmediately: 'true', background: 'true' });
+    assert.equal(result.code, 202);
+    assert.equal(result.data.accepted, true);
+    assert.equal(options.sendEmail, false);
+    assert.equal((await task.call('GET', { isImmediately: 'true', background: 'true' })).code, 409);
+    await task.scheduled[0].callback();
+    assert.deepEqual(task.history.map(x => x.outcome), ['started', 'skipped']);
+    options.onRequestStats({ total: 10, successful: 8, failed: 2 });
+    release([]); await tick();
+    assert.equal(task.history[2].action, 'manual-run');
+    assert.equal(task.history[2].outcome, 'partial');
+    assert.deepEqual(task.history[2].requestStats, { total: 10, successful: 8, failed: 2 });
+  }
+});
+
+test('后台采集失败后释放运行锁，并记录脱敏后的错误', async () => {
+  const task = routeFixture('src/pages/api/30-rsi-watch/a.api.ts', { fetcher: async () => { throw new Error('fixture'); } });
+  assert.equal((await task.call('GET', { isImmediately: 'true', background: 'true' })).code, 202);
+  await tick();
+  assert.equal(task.history[1].outcome, 'failure');
+  assert.equal(task.history[1].reason, 'fixture failure');
+  assert.equal((await task.call('GET', { isImmediately: 'true', background: 'true' })).code, 202);
+  await tick();
+});
+
+test('页面对两项 A 股长任务请求后台执行，其他任务保留原有调用方式', async () => {
+  const oldWindow = global.window, oldFetch = global.fetch;
+  const urls = [];
+  try {
+    global.window = { location: { origin: 'http://fixture.test' } };
+    global.fetch = async url => { urls.push(new URL(url)); return { ok: true, status: 202, text: async () => '{"accepted":true}' }; };
+    const client = loadTs('src/services/apiConsoleClient.ts', { '@/services/appPath': { withAppBasePath: value => value } });
+    for (const id of ['rsi-watch-30m-a', 'rsi-watch-60m-a', 'rsi-watch-15m-a']) await client.invokeApiTask({ id, endpoint: '/api/fixture' }, 'immediate');
+    assert.deepEqual(urls.map(url => url.searchParams.get('background')), ['true', 'true', null]);
+    assert.ok(urls.every(url => url.searchParams.get('isImmediately') === 'true'));
+  } finally { global.window = oldWindow; global.fetch = oldFetch; }
 });

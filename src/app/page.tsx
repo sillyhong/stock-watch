@@ -46,6 +46,7 @@ import {
   ApiConsoleError,
   fetchSchedulerStats,
   fetchSchedulerHistory,
+  fetchManualRsiResult,
   fetchSchedulerStatus,
   invokeApiTask,
   reportSchedulerAction,
@@ -364,6 +365,8 @@ function ApiConsolePage() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyVersion, setHistoryVersion] = useState(0);
+  const [manualResult, setManualResult] = useState<{ finishedAt: string; data: string[]; totalCount: number; truncated: boolean } | null>(null);
+  const [manualResultError, setManualResultError] = useState<string | null>(null);
   const [statsSummary, setStatsSummary] = useState<Record<string, number> | null>(null);
   const [serviceError, setServiceError] = useState<string | null>(null);
   const [statsError, setStatsError] = useState<string | null>(null);
@@ -547,7 +550,8 @@ function ApiConsolePage() {
             : `${action} completed`,
         durationMs: result.durationMs,
       });
-      message.success(`${task.title}：${action === "stop" ? "已停止定时" : task.id === "futu-mapping-batch" && action === "immediate" ? "后台任务已启动" : "请求已完成"}`);
+      const accepted = typeof result.data === "object" && result.data !== null && "accepted" in result.data && (result.data as { accepted?: unknown }).accepted === true;
+      message.success(`${task.title}：${action === "stop" ? "已停止定时" : accepted || (task.id === "futu-mapping-batch" && action === "immediate") ? "后台任务已启动，请在任务历史查看结果" : "请求已完成"}`);
     } catch (error) {
       const details = getErrorDetails(error);
       setResponses((current) => ({
@@ -581,6 +585,15 @@ function ApiConsolePage() {
     fetchSchedulerHistory(drawerTask.id).then((entries) => { if (!cancelled) setHistory(entries); })
       .catch((error: unknown) => { if (!cancelled) setHistoryError(error instanceof Error ? error.message : "任务历史暂不可用"); })
       .finally(() => { if (!cancelled) setHistoryLoading(false); });
+    return () => { cancelled = true; };
+  }, [drawerTask, historyVersion]);
+
+  useEffect(() => {
+    if (!drawerTask || !["rsi-watch-30m-a", "rsi-watch-60m-a"].includes(drawerTask.id)) return;
+    let cancelled = false;
+    setManualResult(null); setManualResultError(null);
+    fetchManualRsiResult(drawerTask.id).then((result) => { if (!cancelled) setManualResult(result); })
+      .catch((error: unknown) => { if (!cancelled) setManualResultError(error instanceof Error ? error.message : "任务结果暂不可用"); });
     return () => { cancelled = true; };
   }, [drawerTask, historyVersion]);
 
@@ -771,6 +784,8 @@ function ApiConsolePage() {
               description={
                 drawerTask.id === "futu-mapping-batch"
                   ? "立即执行只启动增量批次；启动或停止定时不会中断正在运行的批次。"
+                  : ["rsi-watch-30m-a", "rsi-watch-60m-a"].includes(drawerTask.id)
+                  ? "立即执行在后台采集且不发邮件；完成结果请查看任务历史，重复运行会被拒绝。"
                   : drawerTask.capabilities.immediate
                   ? "立即执行会携带 isImmediately=true；该接口可能同时创建定时任务。"
                   : "该接口当前仅支持启动与停止定时，不提供立即执行参数。"
@@ -787,15 +802,15 @@ function ApiConsolePage() {
             )}
 
             <div>
-              <Text strong>任务历史</Text>
-              <Paragraph type="secondary">保留最近 30 天，最多显示 100 条；记录手动操作，A 股 30/60 分钟 RSI 也记录定时执行。历史记录从本功能上线后开始保存；定时成功表示行情处理结束，邮件结果请查服务日志。</Paragraph>
+              <Space><Text strong>任务历史</Text><Button size="small" onClick={() => setHistoryVersion((value) => value + 1)}>刷新记录</Button></Space>
+              <Paragraph type="secondary">保留最近 30 天，最多显示 100 条；记录手动操作，A 股 30/60 分钟 RSI 也记录后台和定时执行。历史记录从本功能上线后开始保存；定时成功表示行情处理结束，邮件结果请查服务日志。</Paragraph>
               {historyError && <Alert type="warning" showIcon message={historyError} />}
               <Spin spinning={historyLoading}>
                 {history.length ? history.map((entry) => (
                   <Card key={entry.id} size="small" className={styles.responseCard}>
                     <Space wrap>
-                      <Tag>{entry.action === "scheduled" ? "定时执行" : entry.action === "immediate" ? "立即执行" : entry.action === "start" ? "启动定时" : "停止定时"}</Tag>
-                      <Tag color={entry.outcome === "failure" ? "red" : entry.outcome === "partial" ? "orange" : entry.outcome === "success" ? "green" : "blue"}>{entry.outcome === "failure" ? "失败" : entry.outcome === "partial" ? "部分失败" : entry.outcome === "success" ? (entry.action === "scheduled" ? "成功" : "请求成功") : entry.outcome === "skipped" ? "跳过" : "开始"}</Tag>
+                      <Tag>{entry.action === "scheduled" ? "定时执行" : entry.action === "manual-run" ? "后台执行" : entry.action === "immediate" ? "立即执行" : entry.action === "start" ? "启动定时" : "停止定时"}</Tag>
+                      <Tag color={entry.outcome === "failure" ? "red" : entry.outcome === "partial" ? "orange" : entry.outcome === "success" ? "green" : "blue"}>{entry.outcome === "failure" ? "失败" : entry.outcome === "partial" ? "部分失败" : entry.outcome === "success" ? (entry.action === "scheduled" || entry.action === "manual-run" ? "成功" : "请求成功") : entry.outcome === "skipped" ? "跳过" : "开始"}</Tag>
                       <Text>{formatTime(entry.timestamp)}</Text>
                       {entry.durationMs !== undefined && <Text type="secondary">{entry.durationMs} ms</Text>}
                     </Space>
@@ -805,6 +820,19 @@ function ApiConsolePage() {
                 )) : !historyLoading && !historyError ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无历史记录" /> : null}
               </Spin>
             </div>
+
+            {["rsi-watch-30m-a", "rsi-watch-60m-a"].includes(drawerTask.id) && (
+              <div>
+                <Text strong>最近一次后台结果</Text>
+                <Paragraph type="secondary">只保存最近一次结果，有效期 24 小时；可使用上方“刷新记录”查看完成结果。</Paragraph>
+                {manualResultError ? <Alert type="warning" showIcon message={manualResultError} /> : manualResult ? (
+                  <Card className={styles.responseCard} size="small">
+                    <Text type="secondary">完成：{formatTime(manualResult.finishedAt)} · 共 {manualResult.totalCount} 条{manualResult.truncated ? "（结果已截断）" : ""}</Text>
+                    <pre className={styles.jsonPanel}>{stringifyData(manualResult.data)}</pre>
+                  </Card>
+                ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无有效的后台结果" />}
+              </div>
+            )}
 
             <div>
               <Text strong>本次页面会话的最近响应</Text>

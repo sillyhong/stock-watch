@@ -53,3 +53,4 @@ src/pages/data/futu-mappings/
 
 # Stock scheduler history is runtime data
 /var/scheduler-history/
+/var/scheduler-results/

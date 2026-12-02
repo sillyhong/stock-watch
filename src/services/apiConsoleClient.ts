@@ -46,6 +46,7 @@ export async function invokeApiTask(task: ApiTaskDefinition, action: ConsoleActi
   const url = new URL(withAppBasePath(task.endpoint), window.location.origin);
   if (action === "immediate") {
     url.searchParams.set("isImmediately", "true");
+    if (["rsi-watch-30m-a", "rsi-watch-60m-a"].includes(task.id)) url.searchParams.set("background", "true");
   }
 
   const startedAt = performance.now();
@@ -107,6 +108,13 @@ export async function fetchSchedulerHistory(taskId: string) {
   const result = await parseResponse(response) as { success?: boolean; entries?: SchedulerHistoryEntry[]; error?: string } | null;
   if (!response.ok || !result?.success) throw new Error(result?.error || "任务历史暂不可用");
   return result.entries ?? [];
+}
+
+export async function fetchManualRsiResult(taskId: string) {
+  const response = await fetch(withAppBasePath(`/api/scheduler/manual-result?taskId=${encodeURIComponent(taskId)}`), { cache: "no-store" });
+  const body = await parseResponse(response) as { success?: boolean; result?: { finishedAt: string; data: string[]; totalCount: number; truncated: boolean } | null; error?: string } | null;
+  if (!response.ok || !body?.success) throw new Error(body?.error || "任务结果暂不可用");
+  return body.result ?? null;
 }
 
 export async function fetchSchedulerStats() {
