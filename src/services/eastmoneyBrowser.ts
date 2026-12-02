@@ -1,5 +1,5 @@
 import type { Browser } from 'playwright-core';
-import { getEastmoneyBrowserSettings } from './eastmoneyConfig';
+import { getEastmoneyBrowserSettings, refreshEastmoneySettings } from './eastmoneyConfig';
 
 type QueueItem = {
   executablePath: string;
@@ -106,7 +106,8 @@ function drain(): void {
 }
 
 /** One shared browser; each queued operation owns a slot and its own browser context. */
-export function withEastmoneyBrowser<T>(executablePath: string, work: (browser: Browser) => Promise<T>): Promise<T> {
+export async function withEastmoneyBrowser<T>(executablePath: string, work: (browser: Browser) => Promise<T>): Promise<T> {
+  await refreshEastmoneySettings();
   if (state.idleTimer) clearTimeout(state.idleTimer);
   state.idleTimer = null;
   return new Promise<T>((resolve, reject) => {

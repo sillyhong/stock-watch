@@ -53,6 +53,7 @@ import {
   type ConsoleAction,
 } from "@/services/apiConsoleClient";
 import styles from "./page.module.css";
+import EastmoneySettingsDrawer from "./EastmoneySettingsDrawer";
 import { usePlatformNavigation } from "./PlatformShell";
 
 const { Header, Content } = Layout;
@@ -361,6 +362,7 @@ function ApiConsolePage() {
   const [responses, setResponses] = useState<Record<string, TaskResponse>>({});
   const [busyActions, setBusyActions] = useState<Record<string, ConsoleAction | undefined>>({});
   const [drawerTask, setDrawerTask] = useState<ApiTaskDefinition | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [history, setHistory] = useState<SchedulerHistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -611,6 +613,7 @@ function ApiConsolePage() {
           </div>
           <Space wrap>
             <Badge status={serviceError ? "error" : "processing"} text={serviceError ? "状态接口异常" : "服务在线"} />
+            <Button icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>全局配置</Button>
             <Tooltip title="刷新状态与统计">
               <Button icon={<ReloadOutlined />} loading={refreshing} onClick={() => void refreshData(true)}>
                 刷新
@@ -745,6 +748,7 @@ function ApiConsolePage() {
           </Spin>
           </>}
         </Content>
+      <EastmoneySettingsDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <Drawer
         title={drawerTask?.title ?? "任务详情"}
         width="min(560px, calc(100vw - 24px))"

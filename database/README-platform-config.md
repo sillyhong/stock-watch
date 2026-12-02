@@ -1,6 +1,6 @@
 # 平台配置与管理接口
 
-`platform_config` 保存报告平台等配置项；配置值不会通过管理接口返回。
+`platform_config` 保存报告平台等配置项；通用管理接口不会返回敏感配置值。东方财富采集的非敏感数值配置通过独立的管理员接口读取。
 
 生产数据库和凭证保存在 `config/.env.production.local`，开发环境使用 `config/.env.development.local`。目录不纳入 Git，已有进程环境变量优先。请将配置文件权限设为 600，修改后重启服务。
 
@@ -15,3 +15,7 @@
 可在目标数据库执行 `database/platform_config.sql` 创建配置表；该脚本不覆盖现有表。报告平台令牌失效后需要重新取得并更新，原有每日调用额度仍生效。
 
 配置模板为 [`config/.env.example`](../config/.env.example)。复制为所需环境的 `.env.development.local` 或 `.env.production.local`，填写真实值后设置为仅所有者可读写（`chmod 600`）；生产配置部署在服务器项目的 `config/` 下，重启服务后生效。邮件服务类型由 `*_SMTP_SERVICE` 指定，使用 Nodemailer 支持的服务名称。
+
+## 东方财富采集全局配置
+
+`/stock` 首页的“全局配置”右侧抽屉保存 Chrome 空闲时间、页面并发、排队超时和股票批次大小。四项以一条 JSON 记录保存在 `platform_config`（platform 为 `stock_watch`，config_key 为 `eastmoney_collection`）。独立的 `/stock/api/eastmoney-settings` GET/PUT 使用相同的管理令牌鉴权，读取时仅返回这四项非敏感数值；通用平台配置接口仍不返回敏感值。保存后不需要重启；参数范围及生效时机见项目 README。`EASTMONEY_BROWSER_PATH` 仍可放在环境文件中，其余四项不再从环境变量读取。

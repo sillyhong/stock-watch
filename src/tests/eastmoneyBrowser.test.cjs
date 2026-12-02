@@ -23,7 +23,7 @@ function fixture(settings) {
     let connected = true;
     return { isConnected: () => connected, on: (event, fn) => { if (event === 'disconnected') disconnect = () => { connected = false; fn(); }; }, close: async () => { closes++; connected = false; } };
   } } };
-  const mod = loadTs('src/services/eastmoneyBrowser.ts', { 'playwright-core': fake, './eastmoneyConfig': { getEastmoneyBrowserSettings: () => settings } });
+  const mod = loadTs('src/services/eastmoneyBrowser.ts', { 'playwright-core': fake, './eastmoneyConfig': { getEastmoneyBrowserSettings: () => settings, refreshEastmoneySettings: async () => settings } });
   return { run: mod.withEastmoneyBrowser, launches: () => launches, closes: () => closes, disconnect: () => disconnect() };
 }
 function cleanup() {
@@ -85,31 +85,6 @@ test('a different browser executable waits for current work before replacement',
   } finally { release?.(); cleanup(); }
 });
 
-test('settings use defaults, accept bounded overrides and reject invalid values', () => {
-  const keys = ['EASTMONEY_BROWSER_IDLE_MS','EASTMONEY_BROWSER_PAGE_CONCURRENCY','EASTMONEY_BROWSER_QUEUE_TIMEOUT_MS','EASTMONEY_STOCK_BATCH_SIZE'];
-  const old = Object.fromEntries(keys.map(k => [k, process.env[k]])); const warn = console.warn; console.warn = () => {};
-  try {
-    keys.forEach(k => delete process.env[k]); const c=loadTs('src/services/eastmoneyConfig.ts');
-    assert.deepEqual(c.getEastmoneyBrowserSettings(), {idleMs:15000,pageConcurrency:1,queueTimeoutMs:300000}); assert.equal(c.getEastmoneyStockBatchSize(),8);
-    Object.assign(process.env,{EASTMONEY_BROWSER_IDLE_MS:'0',EASTMONEY_BROWSER_PAGE_CONCURRENCY:'3',EASTMONEY_BROWSER_QUEUE_TIMEOUT_MS:'6000',EASTMONEY_STOCK_BATCH_SIZE:'5'});
-    assert.deepEqual(c.getEastmoneyBrowserSettings(), {idleMs:0,pageConcurrency:3,queueTimeoutMs:6000}); assert.equal(c.getEastmoneyStockBatchSize(),5);
-    Object.assign(process.env,{EASTMONEY_BROWSER_IDLE_MS:'-1',EASTMONEY_BROWSER_PAGE_CONCURRENCY:'9',EASTMONEY_BROWSER_QUEUE_TIMEOUT_MS:'50',EASTMONEY_STOCK_BATCH_SIZE:'abc'});
-    assert.deepEqual(c.getEastmoneyBrowserSettings(), {idleMs:15000,pageConcurrency:1,queueTimeoutMs:300000}); assert.equal(c.getEastmoneyStockBatchSize(),8);
-  } finally { console.warn=warn; for (const k of keys) old[k]===undefined ? delete process.env[k] : process.env[k]=old[k]; }
-});
-
-test('platform environment loads browser settings and respects inherited overrides', () => {
-  const os = require('node:os'); const { loadPlatformEnvironment } = require('../services/lib/loadPlatformEnvironment');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'browser-env-test-'));
-  const keys=['NODE_ENV','EASTMONEY_BROWSER_PATH','EASTMONEY_BROWSER_IDLE_MS','EASTMONEY_BROWSER_PAGE_CONCURRENCY','EASTMONEY_BROWSER_QUEUE_TIMEOUT_MS','EASTMONEY_STOCK_BATCH_SIZE'];
-  const old=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
-  try {
-    fs.mkdirSync(path.join(dir,'config')); fs.writeFileSync(path.join(dir,'config','.env.production.local'), 'EASTMONEY_BROWSER_PATH=/fixture/chrome\nEASTMONEY_BROWSER_IDLE_MS=6000\nEASTMONEY_BROWSER_PAGE_CONCURRENCY=2\nEASTMONEY_BROWSER_QUEUE_TIMEOUT_MS=7000\nEASTMONEY_STOCK_BATCH_SIZE=3\n');
-    keys.forEach(k=>delete process.env[k]); process.env.NODE_ENV='production'; process.env.EASTMONEY_STOCK_BATCH_SIZE='4'; loadPlatformEnvironment(dir);
-    assert.equal(process.env.EASTMONEY_BROWSER_PATH,'/fixture/chrome'); assert.equal(process.env.EASTMONEY_BROWSER_IDLE_MS,'6000'); assert.equal(process.env.EASTMONEY_BROWSER_PAGE_CONCURRENCY,'2'); assert.equal(process.env.EASTMONEY_BROWSER_QUEUE_TIMEOUT_MS,'7000'); assert.equal(process.env.EASTMONEY_STOCK_BATCH_SIZE,'4');
-  } finally { for(const k of keys) old[k]===undefined ? delete process.env[k] : process.env[k]=old[k]; fs.rmSync(dir,{recursive:true,force:true}); }
-});
-
 test('new work waits for an idle browser to finish closing before launching another', async () => {
   delete global.__stockWatchEastmoneyBrowser;
   let launches = 0, releaseClose, notifyClose;
@@ -119,7 +94,7 @@ test('new work waits for an idle browser to finish closing before launching anot
     launches++;
     return { isConnected: () => true, on() {}, close: async () => { notifyClose(); await closeGate; } };
   } } };
-  const { withEastmoneyBrowser } = loadTs('src/services/eastmoneyBrowser.ts', { 'playwright-core': fake, './eastmoneyConfig': { getEastmoneyBrowserSettings: () => ({ idleMs: 10, pageConcurrency: 1, queueTimeoutMs: 1000 }) } });
+  const { withEastmoneyBrowser } = loadTs('src/services/eastmoneyBrowser.ts', { 'playwright-core': fake, './eastmoneyConfig': { getEastmoneyBrowserSettings: () => ({ idleMs: 10, pageConcurrency: 1, queueTimeoutMs: 1000 }), refreshEastmoneySettings: async () => {} } });
   try {
     await withEastmoneyBrowser('/fixture', async () => {});
     await closeStarted;
@@ -136,7 +111,7 @@ test('a failed close never starts a second live browser', async () => {
     launches++;
     return { isConnected: () => true, on() {}, close: async () => { if (shouldFail) throw new Error('close failed'); } };
   } } };
-  const { withEastmoneyBrowser } = loadTs('src/services/eastmoneyBrowser.ts', { 'playwright-core': fake, './eastmoneyConfig': { getEastmoneyBrowserSettings: () => ({ idleMs: 1000, pageConcurrency: 1, queueTimeoutMs: 1000 }) } });
+  const { withEastmoneyBrowser } = loadTs('src/services/eastmoneyBrowser.ts', { 'playwright-core': fake, './eastmoneyConfig': { getEastmoneyBrowserSettings: () => ({ idleMs: 1000, pageConcurrency: 1, queueTimeoutMs: 1000 }), refreshEastmoneySettings: async () => {} } });
   try {
     await withEastmoneyBrowser('/first', async () => {});
     await assert.rejects(withEastmoneyBrowser('/second', async () => {}), /close failed/);

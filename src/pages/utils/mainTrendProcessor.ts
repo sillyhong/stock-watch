@@ -18,7 +18,7 @@ import { a_beijiaosuo_cn } from '../data/astock/beijiaosuo';
 import { EStockType } from '../interface';
 import { fetchFutuKlines, futuFallbackEnabled } from '@/services/futuQuoteService';
 import { withEastmoneyBrowser } from '@/services/eastmoneyBrowser';
-import { getEastmoneyStockBatchSize } from '@/services/eastmoneyConfig';
+import { getEastmoneyStockBatchSize, refreshEastmoneySettings } from '@/services/eastmoneyConfig';
 
 /**
  * 主涨段检测结果
@@ -758,6 +758,7 @@ export async function detectMainTrendBatch(
   config?: IMainTrendConditionConfig
 ): Promise<IMainTrendResult[]> {
   resetEastmoneyCircuit();
+  await refreshEastmoneySettings();
 
   // 如果没有传入配置，使用A股的默认配置
   const finalConfig = config || DEFAULT_MAIN_TREND_CONFIG[EStockType.A];
