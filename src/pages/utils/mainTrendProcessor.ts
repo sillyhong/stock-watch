@@ -17,6 +17,7 @@ import { calculateChipConcentrationDetails } from './config';
 import { a_beijiaosuo_cn } from '../data/astock/beijiaosuo';
 import { EStockType } from '../interface';
 import { fetchFutuKlines, futuFallbackEnabled } from '@/services/futuQuoteService';
+import { withEastmoneyBrowser } from '@/services/eastmoneyBrowser';
 
 /**
  * 主涨段检测结果
@@ -147,39 +148,34 @@ async function getEastmoneyBrowserSession(): Promise<{
     throw new Error('EASTMONEY_BROWSER_NOT_FOUND: set EASTMONEY_BROWSER_PATH');
   }
 
-  const { chromium } = await import(/* webpackIgnore: true */ 'playwright-core');
   const userAgent = getRandomUserAgent();
-  const browser = await chromium.launch({
-    headless: true,
-    executablePath,
-    args: ['--no-sandbox', '--disable-dev-shm-usage'],
-  });
-
-  try {
+  return withEastmoneyBrowser(executablePath, async (browser) => {
     const context = await browser.newContext({
       locale: 'zh-CN',
       userAgent,
       viewport: { width: 1440, height: 900 },
     });
-    const page = await context.newPage();
+    try {
+      const page = await context.newPage();
 
-    await page.goto(EASTMONEY_SESSION_URL, {
-      waitUntil: 'domcontentloaded',
-      timeout: EASTMONEY_BROWSER_TIMEOUT_MS,
-    });
-    await page.waitForTimeout(3_000);
+      await page.goto(EASTMONEY_SESSION_URL, {
+        waitUntil: 'domcontentloaded',
+        timeout: EASTMONEY_BROWSER_TIMEOUT_MS,
+      });
+      await page.waitForTimeout(3_000);
 
-    const cookies = await context.cookies();
-    return {
-      cookie: cookies
-        .filter((cookie) => cookie.domain.includes('eastmoney.com'))
-        .map((cookie) => `${cookie.name}=${cookie.value}`)
-        .join('; '),
-      userAgent,
-    };
-  } finally {
-    await browser.close();
-  }
+      const cookies = await context.cookies();
+      return {
+        cookie: cookies
+          .filter((cookie) => cookie.domain.includes('eastmoney.com'))
+          .map((cookie) => `${cookie.name}=${cookie.value}`)
+          .join('; '),
+        userAgent,
+      };
+    } finally {
+      await context.close();
+    }
+  });
 }
 
 async function refreshEastmoneySession(): Promise<void> {
@@ -210,61 +206,56 @@ async function requestEastmoneyKlineInBrowser(url: string): Promise<{
   userAgent: string;
 }> {
   const executablePath = getEastmoneyBrowserPath();
-  const { chromium } = await import(/* webpackIgnore: true */ 'playwright-core');
   const userAgent = getRandomUserAgent();
-  const browser = await chromium.launch({
-    headless: true,
-    executablePath,
-    args: ['--no-sandbox', '--disable-dev-shm-usage'],
-  });
-
-  try {
+  return withEastmoneyBrowser(executablePath, async (browser) => {
     const context = await browser.newContext({
       locale: 'zh-CN',
       userAgent,
       viewport: { width: 1440, height: 900 },
     });
-    const page = await context.newPage();
-    await page.goto(EASTMONEY_SESSION_URL, {
-      waitUntil: 'domcontentloaded',
-      timeout: EASTMONEY_BROWSER_TIMEOUT_MS,
-    });
-    await page.waitForTimeout(3_000);
+    try {
+      const page = await context.newPage();
+      await page.goto(EASTMONEY_SESSION_URL, {
+        waitUntil: 'domcontentloaded',
+        timeout: EASTMONEY_BROWSER_TIMEOUT_MS,
+      });
+      await page.waitForTimeout(3_000);
 
-    const result = await page.evaluate(async (targetUrl) => {
-      const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 8_000);
-      try {
-        const response = await fetch(targetUrl, {
-          credentials: 'include',
-          cache: 'no-store',
-          signal: controller.signal,
-        });
-        return {
-          ok: response.ok,
-          status: response.status,
-          text: await response.text(),
-        };
-      } finally {
-        window.clearTimeout(timer);
+      const result = await page.evaluate(async (targetUrl) => {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 8_000);
+        try {
+          const response = await fetch(targetUrl, {
+            credentials: 'include',
+            cache: 'no-store',
+            signal: controller.signal,
+          });
+          return {
+            ok: response.ok,
+            status: response.status,
+            text: await response.text(),
+          };
+        } finally {
+          window.clearTimeout(timer);
+        }
+      }, url);
+
+      if (!result.ok) {
+        throw new Error(`EASTMONEY_BROWSER_HTTP_${result.status}`);
       }
-    }, url);
 
-    if (!result.ok) {
-      throw new Error(`EASTMONEY_BROWSER_HTTP_${result.status}`);
+      return {
+        data: JSON.parse(result.text),
+        cookie: (await context.cookies())
+          .filter((cookie) => cookie.domain.includes('eastmoney.com'))
+          .map((cookie) => `${cookie.name}=${cookie.value}`)
+          .join('; '),
+        userAgent,
+      };
+    } finally {
+      await context.close();
     }
-
-    return {
-      data: JSON.parse(result.text),
-      cookie: (await context.cookies())
-        .filter((cookie) => cookie.domain.includes('eastmoney.com'))
-        .map((cookie) => `${cookie.name}=${cookie.value}`)
-        .join('; '),
-      userAgent,
-    };
-  } finally {
-    await browser.close();
-  }
+  });
 }
 
 async function requestEastmoneyKline(url: string) {
