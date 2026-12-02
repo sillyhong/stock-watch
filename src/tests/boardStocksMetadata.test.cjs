@@ -13,6 +13,7 @@ compiled.filename = file;
 compiled.paths = Module._nodeModulePaths(path.dirname(file));
 const load = Module._load;
 Module._load = function(request, parent, main) {
+  if (request === '@/services/tencentBoardQuotes') return { addTencentBoardQuotes: async stocks => ({ stocks, quoteCount: 0 }) };
   if (request === '@/services/eastmoneyBoardFallback') return { loadFallbackBoardStocks: async () => { throw new Error('fixture unavailable'); } };
   if (request === '@/services/futuMappingService') return { startFutuMappingJob: () => null };
   if (request === '@/services/futuStockPoolLocator') return { invalidateFutuStockPoolIndex: () => {} };

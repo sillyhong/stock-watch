@@ -1,14 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Alert, App as AntApp, Button, Card, Input, Popconfirm, Space, Table, Tag, TreeSelect, Typography } from "antd";
+import { Alert, App as AntApp, Button, Card, Input, Popconfirm, Space, Table, Tag, Tooltip, TreeSelect, Typography } from "antd";
 import { ReloadOutlined, SaveOutlined, SearchOutlined } from "@ant-design/icons";
 import { pinyin } from "pinyin-pro";
 import styles from "./page.module.css";
 
-type Stock = { code: string; market: number; name: string; price: number | null; changePercent: number | null };
+type Stock = { code: string; market: number; name: string; price: number | null; changePercent: number | null; quoteTime?: string | null };
 type MappingStatus = { fileName: string; status: "running" | "complete" | "partial" | "failed"; total: number; completed: number; matched: number; failed: number; pending?: number; error?: string; failureSamples?: Array<{ secid: string; error: string }> };
-type BoardResponse = { success: boolean; error?: string; bkCode: string; count: number; stocks: Stock[]; filePath: string | null; futuMapping?: MappingStatus | null; degraded?: boolean; source?: string };
+type BoardResponse = { success: boolean; error?: string; bkCode: string; count: number; stocks: Stock[]; filePath: string | null; futuMapping?: MappingStatus | null; degraded?: boolean; source?: string; quoteSource?: string | null; quoteCount?: number };
 type Board = { code: string; name: string; categories: string[]; industryLevels?: number[] };
 
 const API = `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/api/eastmoney/board-stocks`;
@@ -176,7 +176,12 @@ function BoardContent() {
   const columns = [
     { title: "股票名称", dataIndex: "name", key: "name", render: (name: string, stock: Stock) => <a href={`https://quote.eastmoney.com/unify/r/${stock.market}.${stock.code}`} target="_blank" rel="noreferrer">{name}</a> },
     { title: "股票代码", dataIndex: "code", key: "code", render: (value: string, stock: Stock) => <span className={styles.code}>{stock.market}.{value}</span> },
-    { title: "最新价", dataIndex: "price", key: "price", align: "right" as const, render: (value: number | null) => value === null ? "--" : value.toFixed(2) },
+    { title: "最新价", dataIndex: "price", key: "price", align: "right" as const, render: (value: number | null, stock: Stock) => {
+      if (value === null) return "--";
+      const stamp = stock.quoteTime;
+      const label = stamp && /^\d{14}$/.test(stamp) ? `腾讯行情时间：${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)} ${stamp.slice(8, 10)}:${stamp.slice(10, 12)}:${stamp.slice(12, 14)}（北京时间）` : "行情可能延迟";
+      return <Tooltip title={label}><span>{value.toFixed(2)}</span></Tooltip>;
+    } },
     { title: "涨跌幅", dataIndex: "changePercent", key: "changePercent", align: "right" as const, render: (value: number | null) => value === null ? "--" : <span className={value > 0 ? styles.up : value < 0 ? styles.down : ""}>{value > 0 ? "+" : ""}{value.toFixed(2)}%</span> },
   ];
 
@@ -202,11 +207,11 @@ function BoardContent() {
           </div>
         </Card>
         {error && <Alert className={styles.alert} type="error" showIcon message="板块数据获取失败" description={error} />}
-        {result?.degraded && <Alert className={styles.alert} type="warning" showIcon message="正在显示东方财富 F10 关联股票" description="实时成分股接口暂不可用；关联股票可能与当前板块成分不同，且不含实时价格，不能保存为完整板块文件。" />}
+        {result?.degraded && <Alert className={styles.alert} type="warning" showIcon message="正在显示东方财富 F10 关联股票" description={`实时成分股接口暂不可用；关联股票可能与当前板块成分不同，不能保存为完整板块文件。${result.quoteSource === "tencent" ? `行情来自腾讯（${result.quoteCount}/${result.count} 只），可能有延迟；未取得的显示 --。` : "暂未取得行情，价格显示 --。"}`} />}
       {mapping && <Alert className={styles.alert} type={mapping.status === "complete" ? "success" : mapping.status === "running" ? "info" : "warning"} showIcon message={`${mapping.fileName}.ts 的富途映射${mapping.status === "running" ? "生成中" : mapping.status === "complete" ? "已生成" : "未完全生成"}：${mapping.matched}/${mapping.total} 只`} description={mapping.status === "running" ? `已处理 ${mapping.completed}/${mapping.total}，可关闭页面，任务在服务器后台继续。` : mapping.error || (mapping.failed || mapping.pending ? `失败 ${mapping.failed} 只，尚未匹配 ${mapping.pending ?? 0} 只，不影响东方财富股票池。${mapping.failureSamples?.map((item) => `${item.secid}: ${item.error}`).join("；") ?? ""}` : "后续富途兜底会优先使用该映射；请求签名每次动态生成，不写入文件。")} />}
         <Card className={styles.list} title={<Space><span>成分股列表</span><Tag color="cyan">{code}</Tag><Typography.Text type="secondary">{result ? `${result.count} 只股票` : ""}</Typography.Text></Space>} extra={<Input aria-label="搜索股票" prefix={<SearchOutlined />} placeholder="搜索名称或代码" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} allowClear />}>
           <Table<Stock> rowKey={(stock) => `${stock.market}.${stock.code}`} columns={columns} dataSource={filtered} loading={loading} pagination={{ current: page, onChange: setPage, pageSize: 25, showSizeChanger: false, showTotal: (total) => `共 ${total} 只` }} scroll={{ x: 560 }} locale={{ emptyText: error ? "暂无数据，请重试" : "没有匹配的股票" }} />
-          <div className={styles.note}>{result?.degraded ? "来源：东方财富 F10 个股所属板块；关联数据可能不完整或有延迟。" : "行情来自东方财富，价格与涨跌幅可能延迟。浏览不会修改股票文件。"}</div>
+          <div className={styles.note}>{result?.degraded ? "关联来源：东方财富 F10 个股所属板块，可能不完整或有延迟；行情来自腾讯（如可用）。" : "行情来自东方财富，价格与涨跌幅可能延迟。浏览不会修改股票文件。"}</div>
         </Card>
       </div>
     </main>

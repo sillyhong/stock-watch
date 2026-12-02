@@ -5,6 +5,7 @@ import * as path from 'path';
 import { startFutuMappingJob, type FutuMappingStatus } from '@/services/futuMappingService';
 import { invalidateFutuStockPoolIndex } from '@/services/futuStockPoolLocator';
 import { loadFallbackBoardStocks } from '@/services/eastmoneyBoardFallback';
+import { addTencentBoardQuotes } from '@/services/tencentBoardQuotes';
 
 const API_URL = 'https://push2.eastmoney.com/api/qt/clist/get';
 const PAGE_SIZE = 100;
@@ -254,7 +255,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (preview && error instanceof EastmoneyRequestError) {
       try {
         const fallback = await loadFallbackBoardStocks(bkCode);
-        return res.status(200).json({ success: true, bkCode, boardName: fallback.boardName, count: fallback.stocks.length, stocks: fallback.stocks, filePath: null, degraded: true, source: 'eastmoney-f10' });
+        const quotes = await addTencentBoardQuotes(fallback.stocks);
+        return res.status(200).json({ success: true, bkCode, boardName: fallback.boardName, count: quotes.stocks.length, stocks: quotes.stocks, filePath: null, degraded: true, source: 'eastmoney-f10', quoteSource: quotes.quoteCount ? 'tencent' : null, quoteCount: quotes.quoteCount });
       } catch { /* Do not fabricate constituents when the fallback is unavailable. */ }
     }
     return res.status(error instanceof EastmoneyRequestError ? 502 : 500).json({

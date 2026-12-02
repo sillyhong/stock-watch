@@ -89,6 +89,7 @@ async function run() {
   const api = compile('src/pages/api/eastmoney/board-stocks.api.ts', {
     '@/services/futuMappingService': { startFutuMappingJob: () => { starts++; throw new Error('模拟富途异常'); } },
     '@/services/futuStockPoolLocator': locator,
+    '@/services/tencentBoardQuotes': { addTencentBoardQuotes: async stocks => ({ stocks, quoteCount: 0 }) },
     '@/services/eastmoneyBoardFallback': { loadFallbackBoardStocks: async () => { throw new Error('fixture unavailable'); } },
   }).default;
   function response() { return { statusCode: 200, setHeader() {}, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } }; }
