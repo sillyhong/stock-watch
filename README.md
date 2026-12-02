@@ -37,7 +37,7 @@ PNPM_CONFIG_IGNORE_PNPMFILE=true pnpm run build
 PNPM_CONFIG_IGNORE_PNPMFILE=true pnpm start
 ```
 
-如果浏览器路径不是 `/usr/bin/google-chrome`，按 `which` 的实际结果设置 `EASTMONEY_BROWSER_PATH`。`playwright-core` 只负责控制已有浏览器，不会自动下载浏览器。 stock-watch 会复用同一个浏览器进程并串行执行东方财富浏览器操作；每次使用独立上下文，空闲 15 秒后关闭浏览器，以降低内存峰值；Linux 可用内存低于 512 MiB 时停止浏览器操作并进入现有熔断或兜底流程。
+如果浏览器路径不是 `/usr/bin/google-chrome`，按 `which` 的实际结果设置 `EASTMONEY_BROWSER_PATH`。`playwright-core` 只负责控制已有浏览器，不会自动下载浏览器。 stock-watch 会复用同一个浏览器进程并串行执行东方财富浏览器操作；每次使用独立上下文，空闲 15 秒后关闭浏览器，以降低内存峰值。
 
 ## Eastmoney board stocks
 

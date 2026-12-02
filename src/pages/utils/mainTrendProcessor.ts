@@ -94,7 +94,6 @@ function isEastmoneyCircuitBreakError(error: unknown): boolean {
   ].join(' ');
   return (
     errorText.includes(EASTMONEY_CIRCUIT_BREAK_ERROR) ||
-    errorText.includes('EASTMONEY_BROWSER_MEMORY_LOW') ||
     errorText.includes('socket hang up') ||
     errorText.includes('ECONNRESET') ||
     errorText.includes('ECONNABORTED') ||

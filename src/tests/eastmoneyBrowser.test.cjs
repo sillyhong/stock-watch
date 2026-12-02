@@ -64,32 +64,26 @@ test('browser operations are serialized and reused, then closed on idle; failure
   }
 });
 
-test('low Linux memory rejects before launching Chrome and the queue recovers', async () => {
-  const previousState = global.__stockWatchEastmoneyBrowser;
+test('browser operations remain available when system memory is low', async () => {
+  const old = global.__stockWatchEastmoneyBrowser;
   delete global.__stockWatchEastmoneyBrowser;
-  let memory = 'MemAvailable:    500000 kB\n', launches = 0;
+  let launched = 0;
   const file = path.resolve(__dirname, '../services/eastmoneyBrowser.ts');
   const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
   const mod = new Module(file, module); mod.filename = file; mod.paths = Module._nodeModulePaths(path.dirname(file));
   mod.require = function(request) {
-    if (request === 'node:fs') return { readFileSync: () => memory };
+    if (request === 'node:fs') return { readFileSync: () => 'MemAvailable: 100000 kB\n' };
     if (request === 'node:os') return { platform: () => 'linux' };
-    if (request === 'playwright-core') return { chromium: { launch: async () => { launches++; return { isConnected: () => true, on() {}, async close() {} }; } } };
+    if (request === 'playwright-core') return { chromium: { launch: async () => { launched++; return { isConnected: () => true, on() {}, async close() {} }; } } };
     return Module.prototype.require.call(this, request);
   };
   try {
     mod._compile(js, file);
-    assert.equal(mod.exports.isBrowserMemoryInsufficient('MemAvailable: 524287 kB\n'), true);
-    assert.equal(mod.exports.isBrowserMemoryInsufficient('MemAvailable: 524288 kB\n'), false);
-    assert.equal(mod.exports.isBrowserMemoryInsufficient('missing'), false);
-    await assert.rejects(mod.exports.withEastmoneyBrowser('/fixture', async () => {}), /EASTMONEY_BROWSER_MEMORY_LOW/);
-    assert.equal(launches, 0);
-    memory = 'MemAvailable:    600000 kB\n';
     assert.equal(await mod.exports.withEastmoneyBrowser('/fixture', async () => 'ok'), 'ok');
-    assert.equal(launches, 1);
+    assert.equal(launched, 1);
     clearTimeout(global.__stockWatchEastmoneyBrowser.idleTimer);
   } finally {
-    if (previousState === undefined) delete global.__stockWatchEastmoneyBrowser;
-    else global.__stockWatchEastmoneyBrowser = previousState;
+    if (old === undefined) delete global.__stockWatchEastmoneyBrowser;
+    else global.__stockWatchEastmoneyBrowser = old;
   }
 });
