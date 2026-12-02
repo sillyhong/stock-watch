@@ -13,7 +13,7 @@ const sources = Array.from({ length: 45 }, (_, i) => {
   const name = `pool${String(i).padStart(2, '0')}`;
   return { id: `board:${name}`, fileName: `${name}.ts`, label: `${name}.ts`, exportName: `a_${name}`, market: 'A', count: 10 };
 });
-sources[1] = { ...sources[1], label: '软件开发 · BK0737', scope: 'partial', warning: '市场前缀需核实' };
+sources[1] = { ...sources[1], label: '软件开发 · BK0737', scope: 'partial', warning: '市场前缀需核实', count: 1, codes: ['0.300476'] };
 sources.push({ id: 'board:hk', fileName: 'hk.ts', label: '港股分类', exportName: 'hk', market: 'HK', count: 1 });
 const pools = [
   { taskId: 'rsi-watch-5m-a', sources: [sources[0].id, 'missing.ts#a_missing'], version: 1 },
@@ -40,7 +40,7 @@ async function run() {
         return route.fulfill({ json: { success: true, pool } });
       }
       if (url.searchParams.has('taskId')) return route.fulfill({ json: { success: true, stocks: ['0.000001'] } });
-      return route.fulfill({ json: { success: true, tasks, sources, pools } });
+      return route.fulfill({ json: { success: true, tasks, sources, pools, names: { '0.300476': '胜宏科技' } } });
     });
     await page.goto(`${base}/stock/stock-pools`, { waitUntil: 'networkidle' });
     assert.equal(await page.getByRole('heading', { name: '配置池' }).count(), 1);
@@ -54,6 +54,13 @@ async function run() {
     await page.waitForTimeout(350);
     assert.equal(await dialog.getByText('软件开发 · BK0737').count(), 1);
     assert.equal(await dialog.getByText(/市场前缀需核实/).count(), 1);
+    const option = dialog.getByRole('checkbox', { name: /软件开发 · BK0737/ });
+    const wasChecked = await option.isChecked();
+    await dialog.getByRole('button', { name: '展开软件开发 · BK0737股票明细' }).click();
+    assert.equal(await dialog.getByText('胜宏科技 · 0.300476').count(), 1);
+    assert.equal(await option.isChecked(), wasChecked);
+    await dialog.getByRole('button', { name: '收起软件开发 · BK0737股票明细' }).click();
+    assert.equal(await dialog.getByText('胜宏科技 · 0.300476').count(), 0);
     await capture('stock-pools-drawer.png');
     await dialog.locator('.ant-pagination-item-2').click();
     await dialog.getByRole('checkbox', { name: /pool21\.ts/ }).check();
@@ -76,6 +83,10 @@ async function run() {
     assert.equal(await page.getByRole('button', { name: '配置', exact: true }).isVisible(), true);
     await page.getByRole('button', { name: '配置', exact: true }).click();
     await page.waitForTimeout(350);
+    await dialog.getByRole('button', { name: '展开软件开发 · BK0737股票明细' }).click();
+    assert.equal(await dialog.getByText('胜宏科技 · 0.300476').count(), 1);
+    const dialogDimensions = await dialog.evaluate((element) => ({ width: element.clientWidth, scroll: element.scrollWidth }));
+    assert.ok(dialogDimensions.scroll <= dialogDimensions.width, `drawer horizontal overflow: ${JSON.stringify(dialogDimensions)}`);
     await capture('stock-pools-mobile-drawer.png');
     console.log('stock pool page browser tests passed');
   } finally { await browser.close(); }

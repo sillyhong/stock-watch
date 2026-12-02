@@ -2,14 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { Alert, App as AntApp, Button, Checkbox, Drawer, Empty, Input, Pagination, Space, Table, Tabs, Tag, Tooltip, Typography } from "antd";
-import { SearchOutlined } from "@ant-design/icons";
+import { DownOutlined, RightOutlined, SearchOutlined } from "@ant-design/icons";
 import type { ApiTaskDefinition } from "@/config/apiCatalog";
 import type { StockPoolSource, TaskPool } from "@/services/stockPoolService";
 import styles from "./page.module.css";
 
 type Catalog = { tasks: ApiTaskDefinition[]; sources: StockPoolSource[]; pools: TaskPool[]; names?: Record<string, string> };
 type PoolMarket = "A" | "HK" | "US";
-type SourceOption = { id: string; fileName: string; label: string; exportName?: string; count?: number; scope?: StockPoolSource["scope"]; origin?: string; classifiedAt?: string; warning?: string; missing: boolean };
+type SourceOption = { id: string; fileName: string; label: string; exportName?: string; count?: number; codes?: string[]; scope?: StockPoolSource["scope"]; origin?: string; classifiedAt?: string; warning?: string; missing: boolean };
 const api = `${process.env.NEXT_PUBLIC_BASE_PATH || "/stock"}/api/stock-pools`;
 const markets: { key: PoolMarket; label: string }[] = [
   { key: "A", label: "A股" },
@@ -32,6 +32,7 @@ export default function StockPoolsPage() {
   const [sourceSearch, setSourceSearch] = useState("");
   const [selectedOnly, setSelectedOnly] = useState(false);
   const [optionPage, setOptionPage] = useState(1);
+  const [expandedSources, setExpandedSources] = useState<Set<string>>(new Set());
 
   async function refresh() {
     try {
@@ -70,6 +71,7 @@ export default function StockPoolsPage() {
     setSourceSearch("");
     setSelectedOnly(false);
     setOptionPage(1);
+    setExpandedSources(new Set());
     setEditing(task);
   }
 
@@ -144,15 +146,20 @@ export default function StockPoolsPage() {
         </div>
         <Input aria-label="搜索股票分类" prefix={<SearchOutlined />} placeholder="搜索分类或文件名" allowClear value={sourceSearch} onChange={(event) => { setSourceSearch(event.target.value); setOptionPage(1); }} />
         {visibleOptions.length ? <div className={styles.options}>
-          {visibleOptions.map((option) => <Checkbox
-            className={styles.option}
-            key={option.id}
-            checked={selected.includes(option.id)}
-            onChange={(event) => {
-              const checked = event.target.checked;
-              setSelected((current) => checked ? current.includes(option.id) ? current : [...current, option.id] : current.filter((id) => id !== option.id));
-            }}
-          ><span className={styles.optionContent}><strong>{option.label}</strong><small>{option.missing ? "文件缺失或不属于该市场，请取消选择" : `${option.scope === "partial" ? "部分股票" : option.scope === "file" ? "板块文件（成分未核验）" : option.scope === "candidate" ? "根据文件名匹配，需核实" : "待核实"} · ${option.count} 只 · ${option.fileName}${option.origin ? ` · 原分类 ${option.origin.split("/").pop()}` : ""}${option.classifiedAt ? ` · 归类于 ${option.classifiedAt}` : ""}${option.warning ? ` · ${option.warning}` : ""}`}</small></span></Checkbox>)}
+          {visibleOptions.map((option) => <div className={styles.option} key={option.id}>
+            <div className={styles.optionRow}>
+              <Checkbox
+                className={styles.optionCheckbox}
+                checked={selected.includes(option.id)}
+                onChange={(event) => {
+                  const checked = event.target.checked;
+                  setSelected((current) => checked ? current.includes(option.id) ? current : [...current, option.id] : current.filter((id) => id !== option.id));
+                }}
+              ><span className={styles.optionContent}><strong>{option.label}</strong><small>{option.missing ? "文件缺失或不属于该市场，请取消选择" : `${option.scope === "partial" ? "部分股票" : option.scope === "file" ? "板块文件（成分未核验）" : option.scope === "candidate" ? "根据文件名匹配，需核实" : "待核实"} · ${option.count} 只 · ${option.fileName}${option.origin ? ` · 原分类 ${option.origin.split("/").pop()}` : ""}${option.classifiedAt ? ` · 归类于 ${option.classifiedAt}` : ""}${option.warning ? ` · ${option.warning}` : ""}`}</small></span></Checkbox>
+              {!option.missing && <Button type="text" size="small" className={styles.expandButton} aria-label={`${expandedSources.has(option.id) ? "收起" : "展开"}${option.label}股票明细`} aria-expanded={expandedSources.has(option.id)} icon={expandedSources.has(option.id) ? <DownOutlined /> : <RightOutlined />} onClick={() => setExpandedSources(current => { const next = new Set(current); next.has(option.id) ? next.delete(option.id) : next.add(option.id); return next; })} />}
+            </div>
+            {expandedSources.has(option.id) && <div className={styles.optionDetails}><span className={styles.subtle}>此分类包含的股票</span>{renderStocks(option.codes ?? [])}</div>}
+          </div>)}
         </div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={options.length ? "没有匹配的股票分类" : "没有可用的股票分类"} />}
         {filteredOptions.length > optionPageSize && <Pagination className={styles.optionPagination} size="small" current={currentOptionPage} total={filteredOptions.length} pageSize={optionPageSize} showSizeChanger={false} onChange={setOptionPage} />}
       </Drawer>

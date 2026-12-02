@@ -13,6 +13,7 @@ compiled.filename = file;
 compiled.paths = Module._nodeModulePaths(path.dirname(file));
 const load = Module._load;
 Module._load = function(request, parent, main) {
+  if (request === '@/services/eastmoneyBoardFallback') return { loadFallbackBoardStocks: async () => { throw new Error('fixture unavailable'); } };
   if (request === '@/services/futuMappingService') return { startFutuMappingJob: () => null };
   if (request === '@/services/futuStockPoolLocator') return { invalidateFutuStockPoolIndex: () => {} };
   return load.call(this, request, parent, main);

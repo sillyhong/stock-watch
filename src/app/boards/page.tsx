@@ -8,7 +8,7 @@ import styles from "./page.module.css";
 
 type Stock = { code: string; market: number; name: string; price: number | null; changePercent: number | null };
 type MappingStatus = { fileName: string; status: "running" | "complete" | "partial" | "failed"; total: number; completed: number; matched: number; failed: number; pending?: number; error?: string; failureSamples?: Array<{ secid: string; error: string }> };
-type BoardResponse = { success: boolean; error?: string; bkCode: string; count: number; stocks: Stock[]; filePath: string | null; futuMapping?: MappingStatus | null };
+type BoardResponse = { success: boolean; error?: string; bkCode: string; count: number; stocks: Stock[]; filePath: string | null; futuMapping?: MappingStatus | null; degraded?: boolean; source?: string };
 type Board = { code: string; name: string; categories: string[]; industryLevels?: number[] };
 
 const API = `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/api/eastmoney/board-stocks`;
@@ -46,6 +46,7 @@ function BoardContent() {
   const [boards, setBoards] = useState<Board[]>([]);
   const [boardsLoading, setBoardsLoading] = useState(true);
   const [boardsError, setBoardsError] = useState("");
+  const [boardsNotice, setBoardsNotice] = useState("");
   const [boardsRefreshKey, setBoardsRefreshKey] = useState(0);
   const [treeValue, setTreeValue] = useState<string>();
   const [mapping, setMapping] = useState<MappingStatus | null>(null);
@@ -69,11 +70,14 @@ function BoardContent() {
     const controller = new AbortController();
     setBoardsLoading(true);
     setBoardsError("");
+    setBoardsNotice("");
     fetch(BOARDS_API, { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
-        const data = await response.json() as { success: boolean; boards?: Board[]; error?: string };
+        const data = await response.json() as { success: boolean; boards?: Board[]; error?: string; source?: string; stale?: boolean; conceptDate?: string | null };
         if (!response.ok || !data.success || !Array.isArray(data.boards)) throw new Error(data.error || `请求失败（HTTP ${response.status}）`);
         setBoards(data.boards);
+        if (data.stale) setBoardsNotice("上游暂不可用，正在显示上次成功获取的板块列表。");
+        else if (data.source === "datacenter") setBoardsNotice(`实时接口不可用，板块列表来自东方财富数据中心${data.conceptDate ? `（概念数据日期 ${data.conceptDate}）` : ""}，可能与实时列表不同。`);
       })
       .catch((reason: unknown) => { if (!controller.signal.aborted) setBoardsError(reason instanceof Error ? reason.message : "获取板块列表失败"); })
       .finally(() => { if (!controller.signal.aborted) setBoardsLoading(false); });
@@ -129,6 +133,7 @@ function BoardContent() {
   }
 
   async function saveBoard() {
+    if (result?.degraded) { message.error("备用关联股票不是实时成分股，不能保存为板块文件。"); return; }
     if (!/^[A-Za-z0-9_-]{1,80}$/.test(fileName)) { message.error("文件名只能包含字母、数字、下划线和连字符"); return; }
     setSaving(true);
     try {
@@ -189,17 +194,19 @@ function BoardContent() {
             <div>
               <div className={styles.label}>查询其他板块 {boardsLoading ? "· 正在加载板块列表" : boards.length ? `· 已加载 ${boards.length} 个` : ""}</div>
               <TreeSelect aria-label="选择板块" style={{ width: "100%" }} value={treeValue} disabled={saving} loading={boardsLoading} treeData={boardTree} showSearch allowClear treeLine placeholder="展开分类，或搜索板块名称 / BK 代码" notFoundContent={boardsLoading ? "正在加载板块列表" : "没有匹配的板块"} filterTreeNode={(search, node) => Boolean(node.isLeaf) && String(node.title).toLowerCase().includes(search.trim().toLowerCase())} onChange={(value: string | undefined) => { if (!value) { setTreeValue(undefined); return; } selectBoard(value.slice(value.lastIndexOf(":") + 1), value); }} />
+              {boardsNotice && <div className={styles.boardError}>{boardsNotice}</div>}
               {boardsError && <div className={styles.boardError}>板块列表加载失败，可手动输入 BK 代码。<Button type="link" size="small" onClick={() => setBoardsRefreshKey((current) => current + 1)}>重试</Button></div>}
             </div>
             <div><div className={styles.label}>手动查询</div><Input.Search aria-label="手动查询板块" value={input} disabled={saving} onChange={(event) => setInput(event.target.value)} placeholder="输入板块名称或 BK 代码" onSearch={(value) => selectBoard(value)} enterButton="查询" allowClear /></div>
-            <div><div className={styles.label}>保存文件名</div><Space.Compact><Input aria-label="保存文件名" value={fileName} disabled={saving} onChange={(event) => setFileName(event.target.value)} suffix=".ts" /><Popconfirm title="保存板块股票列表？" description={`将更新 src/pages/data/astock/${fileName}.ts`} onConfirm={() => void saveBoard()} okText="确认保存" cancelText="取消" disabled={loading || saving || !result}><Button icon={<SaveOutlined />} loading={saving} disabled={loading || !result}>保存股票列表</Button></Popconfirm></Space.Compact></div>
+            <div><div className={styles.label}>保存文件名</div><Space.Compact><Input aria-label="保存文件名" value={fileName} disabled={saving} onChange={(event) => setFileName(event.target.value)} suffix=".ts" /><Popconfirm title="保存板块股票列表？" description={`将更新 src/pages/data/astock/${fileName}.ts`} onConfirm={() => void saveBoard()} okText="确认保存" cancelText="取消" disabled={loading || saving || !result || result.degraded}><Button icon={<SaveOutlined />} loading={saving} disabled={loading || !result || result.degraded}>保存股票列表</Button></Popconfirm></Space.Compact></div>
           </div>
         </Card>
         {error && <Alert className={styles.alert} type="error" showIcon message="板块数据获取失败" description={error} />}
+        {result?.degraded && <Alert className={styles.alert} type="warning" showIcon message="正在显示东方财富 F10 关联股票" description="实时成分股接口暂不可用；关联股票可能与当前板块成分不同，且不含实时价格，不能保存为完整板块文件。" />}
       {mapping && <Alert className={styles.alert} type={mapping.status === "complete" ? "success" : mapping.status === "running" ? "info" : "warning"} showIcon message={`${mapping.fileName}.ts 的富途映射${mapping.status === "running" ? "生成中" : mapping.status === "complete" ? "已生成" : "未完全生成"}：${mapping.matched}/${mapping.total} 只`} description={mapping.status === "running" ? `已处理 ${mapping.completed}/${mapping.total}，可关闭页面，任务在服务器后台继续。` : mapping.error || (mapping.failed || mapping.pending ? `失败 ${mapping.failed} 只，尚未匹配 ${mapping.pending ?? 0} 只，不影响东方财富股票池。${mapping.failureSamples?.map((item) => `${item.secid}: ${item.error}`).join("；") ?? ""}` : "后续富途兜底会优先使用该映射；请求签名每次动态生成，不写入文件。")} />}
         <Card className={styles.list} title={<Space><span>成分股列表</span><Tag color="cyan">{code}</Tag><Typography.Text type="secondary">{result ? `${result.count} 只股票` : ""}</Typography.Text></Space>} extra={<Input aria-label="搜索股票" prefix={<SearchOutlined />} placeholder="搜索名称或代码" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} allowClear />}>
           <Table<Stock> rowKey={(stock) => `${stock.market}.${stock.code}`} columns={columns} dataSource={filtered} loading={loading} pagination={{ current: page, onChange: setPage, pageSize: 25, showSizeChanger: false, showTotal: (total) => `共 ${total} 只` }} scroll={{ x: 560 }} locale={{ emptyText: error ? "暂无数据，请重试" : "没有匹配的股票" }} />
-          <div className={styles.note}>行情来自东方财富，价格与涨跌幅可能延迟。浏览不会修改股票文件。</div>
+          <div className={styles.note}>{result?.degraded ? "来源：东方财富 F10 个股所属板块；关联数据可能不完整或有延迟。" : "行情来自东方财富，价格与涨跌幅可能延迟。浏览不会修改股票文件。"}</div>
         </Card>
       </div>
     </main>

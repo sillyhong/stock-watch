@@ -1,0 +1,31 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('fs'),Module=require('module'),path=require('path'),ts=require('typescript');
+function load(relative,mocks={}){const f=path.resolve(__dirname,'../..',relative);const js=ts.transpileModule(fs.readFileSync(f,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,esModuleInterop:true}}).outputText;const m=new Module(f,module);m.filename=f;m.paths=Module._nodeModulePaths(path.dirname(f));m.require=function(r){return Object.hasOwn(mocks,r)?mocks[r]:Module.prototype.require.call(this,r)};m._compile(js,f);return m.exports}
+function response(){return{statusCode:200,setHeader(){},status(s){this.statusCode=s;return this},json(x){this.body=x;return this}}}
+const industry={NEW_BOARD_CODE:'BK0459',BOARD_NAME:'元件',BOARD_TYPE:'行业',BOARD_LEVEL:'2'};
+const regional={NEW_BOARD_CODE:'BK0153',BOARD_NAME:'广东板块',BOARD_TYPE:'板块',BOARD_LEVEL:null};
+const concept={BOARD_CODE:'BK1128',BOARD_NAME:'CPO概念',TRADE_DATE:'2026-12-02 00:00:00'};
+const stock={NEW_BOARD_CODE:'BK0459',BOARD_NAME:'元件',SECUCODE:'300476.SZ',SECURITY_CODE:'300476',SECURITY_NAME_ABBR:'胜宏科技'};
+test('data center fallback preserves categories, levels, and validated stock identity',async()=>{
+ const previous=global.fetch;
+ try{global.fetch=async url=>{let q=new URL(url).searchParams;let records=q.get('reportName')==='RPT_CONCEPT_FUNDFLOW'?[concept]:q.get('filter').includes('NEW_BOARD_CODE')?[stock]:q.get('filter').includes('行业')?[industry]:[regional];return {ok:true,json:async()=>({success:true,result:{count:records.length,data:records}})}};
+ const api=load('src/services/eastmoneyBoardFallback.ts');const boards=await api.loadFallbackBoards();assert.equal(boards.boards.length,3);assert.equal(boards.conceptDate,'2026-12-02');assert.deepEqual(boards.boards.find(x=>x.code==='BK0459').industryLevels,[2]);assert.deepEqual(boards.boards.find(x=>x.code==='BK0153').categories,['地域']);
+ const data=await api.loadFallbackBoardStocks('BK0459');assert.equal(data.boardName,'元件');assert.deepEqual(data.stocks,[{code:'300476',market:0,name:'胜宏科技',price:null,changePercent:null}]);await assert.rejects(api.loadFallbackBoardStocks('BK0000"'),/无效板块代码/);
+ }finally{global.fetch=previous}
+});
+test('fallback rejects invalid identities and incomplete paging',async()=>{
+ const previous=global.fetch;try{const api=load('src/services/eastmoneyBoardFallback.ts');global.fetch=async()=>({ok:true,json:async()=>({success:true,result:{count:1,data:[{...stock,SECUCODE:'300476.SH',SECURITY_CODE:'wrong'}]}})});await assert.rejects(api.loadFallbackBoardStocks('BK0459'),/不完整/);
+ global.fetch=async()=>({ok:true,json:async()=>({success:true,result:{count:2,data:[stock,stock,stock]}})});await assert.rejects(api.loadFallbackBoardStocks('BK0459'),/分页数量异常/)}finally{global.fetch=previous}
+});
+test('preview can return labeled F10 data; save failure never writes a file',async()=>{
+ const previous=global.fetch;let called=0;try{global.fetch=async()=>({ok:false,status:502});const api=load('src/pages/api/eastmoney/board-stocks.api.ts',{'@/services/futuMappingService':{startFutuMappingJob:()=>{throw Error('must not run')}},'@/services/futuStockPoolLocator':{invalidateFutuStockPoolIndex:()=>{}},'@/services/eastmoneyBoardFallback':{loadFallbackBoardStocks:async()=>{called++;return {stocks:[{code:'300476',market:0,name:'胜宏科技',price:null,changePercent:null}],boardName:'元件'}}}}).default;
+ let a=response();await api({method:'GET',query:{bkCode:'BK0459',preview:'true'}},a);assert.equal(a.statusCode,200);assert.equal(a.body.degraded,true);assert.equal(a.body.source,'eastmoney-f10');assert.equal(a.body.filePath,null);assert.equal(a.body.stocks[0].price,null);
+ let b=response();await api({method:'GET',query:{bkCode:'BK0459'}},b);assert.equal(b.statusCode,502);assert.equal(called,1);
+ }finally{global.fetch=previous}
+});
+test('board list uses fallback on upstream 502 and can serve stale cached data',async()=>{
+ const previous=global.fetch,now=Date.now;let called=0;try{global.fetch=async()=>({ok:false,status:502});const api=load('src/pages/api/eastmoney/boards.api.ts',{'@/services/eastmoneyBoardFallback':{loadFallbackBoards:async()=>{called++;if(called>1)throw Error('offline');return {boards:[{code:'BK0459',name:'元件',categories:['行业'],industryLevels:[2]}],conceptDate:'2026-12-02'}}}}).default;
+ const a=response();await api({method:'GET'},a);assert.equal(a.statusCode,200);assert.equal(a.body.source,'datacenter');assert.equal(a.body.count,1);
+ const b=response();await api({method:'GET'},b);assert.equal(called,1);Date.now=()=>now()+16*60*1000;
+ const c=response();await api({method:'GET'},c);assert.equal(c.statusCode,200);assert.equal(c.body.stale,true);assert.equal(c.body.boards[0].code,'BK0459');
+ }finally{global.fetch=previous;Date.now=now}
+});

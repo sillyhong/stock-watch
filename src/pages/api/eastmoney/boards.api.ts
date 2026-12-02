@@ -1,4 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { loadFallbackBoards } from '@/services/eastmoneyBoardFallback';
 
 type Board = { code: string; name: string; categories: string[]; industryLevels: number[] };
 type BoardItem = { f12?: unknown; f14?: unknown };
@@ -14,8 +15,9 @@ const CATEGORIES = [
   { fs: 'm:90+s:8+f:!50', name: '行业', level: 3 },
   { fs: 'm:90+t:3', name: '概念', level: 0 },
 ];
-let cache: { boards: Board[]; fetchedAt: number } | undefined;
-let pending: Promise<{ boards: Board[]; fetchedAt: number }> | undefined;
+type BoardCache = { boards: Board[]; fetchedAt: number; source: 'live' | 'datacenter'; conceptDate?: string | null };
+let cache: BoardCache | undefined;
+let pending: Promise<BoardCache> | undefined;
 
 async function fetchPage(filter: string, page: number): Promise<{ total: number; items: BoardItem[] }> {
   const params = new URLSearchParams({
@@ -41,7 +43,7 @@ async function fetchPage(filter: string, page: number): Promise<{ total: number;
   } finally { clearTimeout(timeout); }
 }
 
-async function loadBoards(): Promise<{ boards: Board[]; fetchedAt: number }> {
+async function loadBoards(): Promise<BoardCache> {
   const boards = new Map<string, Board>();
   for (const category of CATEGORIES) {
     const first = await fetchPage(category.fs, 1);
@@ -63,7 +65,7 @@ async function loadBoards(): Promise<{ boards: Board[]; fetchedAt: number }> {
       }
     }
   }
-  return { boards: [...boards.values()], fetchedAt: Date.now() };
+  return { boards: [...boards.values()], fetchedAt: Date.now(), source: 'live' };
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -71,11 +73,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (req.method !== 'GET') { res.setHeader('Allow', 'GET'); return res.status(405).json({ success: false, error: 'Method not allowed' }); }
   try {
     if (!cache || Date.now() - cache.fetchedAt >= CACHE_MS) {
-      if (!pending) pending = loadBoards().finally(() => { pending = undefined; });
+      if (!pending) pending = loadBoards().catch(async () => { const fallback = await loadFallbackBoards(); return { ...fallback, fetchedAt: Date.now(), source: 'datacenter' as const }; }).finally(() => { pending = undefined; });
       cache = await pending;
     }
-    return res.status(200).json({ success: true, count: cache.boards.length, boards: cache.boards, fetchedAt: new Date(cache.fetchedAt).toISOString() });
+    return res.status(200).json({ success: true, count: cache.boards.length, boards: cache.boards, fetchedAt: new Date(cache.fetchedAt).toISOString(), source: cache.source, conceptDate: cache.conceptDate ?? null });
   } catch (error) {
+    if (cache) return res.status(200).json({ success: true, count: cache.boards.length, boards: cache.boards, fetchedAt: new Date(cache.fetchedAt).toISOString(), source: cache.source, conceptDate: cache.conceptDate ?? null, stale: true });
     return res.status(502).json({ success: false, error: error instanceof Error ? error.message : '获取板块列表失败' });
   }
 }

@@ -4,6 +4,7 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 import { startFutuMappingJob, type FutuMappingStatus } from '@/services/futuMappingService';
 import { invalidateFutuStockPoolIndex } from '@/services/futuStockPoolLocator';
+import { loadFallbackBoardStocks } from '@/services/eastmoneyBoardFallback';
 
 const API_URL = 'https://push2.eastmoney.com/api/qt/clist/get';
 const PAGE_SIZE = 100;
@@ -214,9 +215,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(400).json({ error: 'exportName must be a valid TypeScript variable name' });
   }
 
+  const preview = getSingleQueryParam(req.query.preview) === 'true';
   try {
     const stocks = await fetchAllBoardStocks(bkCode);
-    const preview = getSingleQueryParam(req.query.preview) === 'true';
     const boardName = preview ? '' : await fetchBoardName(bkCode) || await previousBoardName(fileName, bkCode);
     const filePath = preview ? null : await saveBoardStocks(fileName, formatBoardStocksAsTs(stocks, exportName, bkCode, boardName));
     let futuMapping: FutuMappingStatus | null = null;
@@ -250,6 +251,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       })),
     });
   } catch (error) {
+    if (preview && error instanceof EastmoneyRequestError) {
+      try {
+        const fallback = await loadFallbackBoardStocks(bkCode);
+        return res.status(200).json({ success: true, bkCode, boardName: fallback.boardName, count: fallback.stocks.length, stocks: fallback.stocks, filePath: null, degraded: true, source: 'eastmoney-f10' });
+      } catch { /* Do not fabricate constituents when the fallback is unavailable. */ }
+    }
     return res.status(error instanceof EastmoneyRequestError ? 502 : 500).json({
       success: false,
       error: error instanceof Error ? error.message : String(error),

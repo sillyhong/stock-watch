@@ -16,8 +16,13 @@
 .sourceHeader { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px 0 12px; }
 .sourceCount { margin-left: 9px; color: #9ab0c7; font-size: 12px; }
 .options { display: grid; gap: 6px; width: 100%; max-height: min(46vh, 500px); margin-top: 12px; overflow-y: auto; }
-.option { display: flex; align-items: center; gap: 8px; margin: 0 !important; padding: 9px 12px; border: 1px solid #24405d; border-radius: 7px; }
-.option :global(.ant-checkbox + span) { min-width: 0; }
+.option { margin: 0; padding: 9px 12px; border: 1px solid #24405d; border-radius: 7px; }
+.optionRow { display: flex; align-items: center; gap: 8px; }
+.optionCheckbox { display: flex; flex: 1; align-items: center; min-width: 0; margin: 0 !important; }
+.optionCheckbox :global(.ant-checkbox + span) { min-width: 0; }
+.expandButton { flex: 0 0 auto; }
+.optionDetails { margin: 9px 0 0 24px; padding-top: 8px; border-top: 1px solid #24405d; }
+.optionDetails .stockList { max-height: 160px; }
 .optionContent { display: block; min-width: 0; overflow-wrap: anywhere; }
 .optionContent small { display: block; color: #9ab0c7; margin-top: 2px; }
 .optionPagination { margin-top: 14px; text-align: right; }
