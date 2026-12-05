@@ -254,6 +254,7 @@ export const fetchRSIAndSendEmail = async ({
       intervalCode: klt === EKLT.DAY ? 'DAY' : `${klt}M`,
       categoriesByCode: taskContext?.categoriesByCode,
       persistenceErrors: [],
+      persistenceFailureCount: { count: 0 },
     };
 
     const fetchResult = await withTaskDataContext(runContext, () => batchFetchStockData({
@@ -311,6 +312,7 @@ export const fetchRSIAndSendEmail = async ({
 
 
     // ================================= 邮件发送 =================================
+    let emailError: string | null = null;
     if (sendEmail && (buyList.length > 0 || sellList.length > 0)) {
       try {
         await sendRSIEmailNotification({
@@ -323,14 +325,15 @@ export const fetchRSIAndSendEmail = async ({
           isBacktesting,
         });
         emailSent = true;
-      } catch (emailError) {
+      } catch (caughtEmailError) {
+        emailError = caughtEmailError instanceof Error ? caughtEmailError.message : String(caughtEmailError);
         console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] 邮件发送失败:`, emailError);
       }
     }
 
     await finishTaskExecution({
       executionId,
-      status: failureCount ? (successCount > 0 || processingPartialCount > 0 ? 'PARTIAL' : 'FAILED') : 'SUCCESS',
+      status: emailError || failureCount ? (successCount > 0 || processingPartialCount > 0 ? 'PARTIAL' : 'FAILED') : 'SUCCESS',
       successCount,
       failureCount,
       resultCount,
@@ -341,10 +344,12 @@ export const fetchRSIAndSendEmail = async ({
         return summary;
       }, {} as Record<string, number>),
       errorSummary: [
+        emailError ? `Email send failed: ${emailError}` : null,
         requestFailureCount ? fetchResult.requestFailures.slice(0, 10).map((failure) => `${failure.stockId}: ${failure.errorMessage}`).join('\n') : null,
         processResult.processingErrorSummary,
       ].filter(Boolean).join('\n') || null,
       persistenceErrors: runContext.persistenceErrors,
+      persistenceFailureCount: runContext.persistenceFailureCount.count,
     });
 
     // ================================= 结果返回 =================================
@@ -401,12 +406,26 @@ export const fetchRSIDataWithDetails = async ({
   isBacktesting?: boolean;
   batchDelayRange?: { min: number, max: number};
   triggerType?: 'scheduled' | 'manual' | 'api';
-  taskContext?: { taskId: string; market: 'A' | 'HK' | 'US'; sources: string[]; version?: number; categoriesByCode: Record<string, string[]> };
+  taskContext?: {
+    taskId: string;
+    market: 'A' | 'HK' | 'US';
+    sources: string[];
+    version?: number;
+    categoriesByCode: Record<string, string[]>;
+    executionId?: number | null;
+    manageExecution?: boolean;
+    persistenceErrors?: string[];
+    persistenceFailureCount?: { count: number };
+    invalidKlineSummary?: { total: number; byKind: Record<string, number>; sampleStocks: string[]; logged?: boolean };
+  };
 }) => {
   const taskId = taskContext?.taskId ?? `${isBacktesting ? 'backtrend' : klt === EKLT.DAY ? 'day-rsi-watch' : 'rsi-watch'}-${klt === EKLT.DAY ? 'day' : `${klt}m`}-${stockType.toLowerCase()}`;
   const taskType = isBacktesting ? 'BACKTREND' : 'RSI';
   const intervalCode = klt === EKLT.DAY ? 'DAY' : `${klt}M`;
-  const executionId = await startTaskExecution({ taskId, taskType, marketType: stockType, intervalCode, triggerType, poolSources: taskContext?.sources, poolVersion: taskContext?.version, requestedCount: stockLists.length });
+  const managesExecution = taskContext?.manageExecution !== false;
+  const executionId = managesExecution
+    ? await startTaskExecution({ taskId, taskType, marketType: stockType, intervalCode, triggerType, poolSources: taskContext?.sources, poolVersion: taskContext?.version, requestedCount: stockLists.length })
+    : taskContext?.executionId ?? null;
   let successCount = 0;
   let failureCount = 0;
   try {
@@ -414,7 +433,17 @@ export const fetchRSIDataWithDetails = async ({
     const prePullDay = PrePullDayConfig[stockType][klt];
     const startFormatDay = dayjs(currentDate).subtract(prePullDay, 'day').format('YYYYMMDD');
 
-    const runContext = { executionId, taskId, taskType, marketType: stockType, intervalCode, categoriesByCode: taskContext?.categoriesByCode, persistenceErrors: [] as string[] };
+    const runContext = {
+      executionId,
+      taskId,
+      taskType,
+      marketType: stockType,
+      intervalCode,
+      categoriesByCode: taskContext?.categoriesByCode,
+      persistenceErrors: taskContext?.persistenceErrors ?? [],
+      persistenceFailureCount: taskContext?.persistenceFailureCount ?? { count: 0 },
+      invalidKlineSummary: taskContext?.invalidKlineSummary,
+    };
     const fetchResult = await withTaskDataContext(runContext, () => batchFetchStockData({
       reqType,
       stockLists,
@@ -456,14 +485,47 @@ export const fetchRSIDataWithDetails = async ({
       categoriesByCode: taskContext?.categoriesByCode,
       rows: processResult.stockResults.map((row) => ({ ...row, resultData: { ...row.resultData, isBacktesting, reqType } })),
     }));
-    await finishTaskExecution({ executionId, status: failureCount ? (successCount > 0 || processingPartialCount > 0 ? 'PARTIAL' : 'FAILED') : 'SUCCESS', successCount, failureCount, resultCount: processResult.stockResults.length, sourceSummary: fetchResult.results.reduce<Record<string, number>>((summary, item) => { const source = (item as { source?: string })?.source ?? 'unknown'; summary[source] = (summary[source] ?? 0) + 1; return summary; }, {}), errorSummary: [fetchResult.requestFailures.length ? fetchResult.requestFailures.slice(0, 10).map((failure) => `${failure.stockId}: ${failure.errorMessage}`).join('\n') : null, processResult.processingErrorSummary].filter(Boolean).join('\n') || null, persistenceErrors: runContext.persistenceErrors });
+    const sourceSummary = fetchResult.results.reduce<Record<string, number>>((summary, item) => {
+      const source = (item as { source?: string })?.source ?? 'unknown';
+      summary[source] = (summary[source] ?? 0) + 1;
+      return summary;
+    }, {});
+    const errorSummary = [
+      fetchResult.requestFailures.length ? fetchResult.requestFailures.slice(0, 10).map((failure) => `${failure.stockId}: ${failure.errorMessage}`).join('\n') : null,
+      processResult.processingErrorSummary,
+    ].filter(Boolean).join('\n') || null;
+    if (managesExecution) {
+      await finishTaskExecution({
+        executionId,
+        status: failureCount ? (successCount > 0 || processingPartialCount > 0 ? 'PARTIAL' : 'FAILED') : 'SUCCESS',
+        successCount,
+        failureCount,
+        resultCount: processResult.stockResults.length,
+        sourceSummary,
+        errorSummary,
+        persistenceErrors: runContext.persistenceErrors,
+        persistenceFailureCount: runContext.persistenceFailureCount.count,
+      });
+    }
 
     console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}][${stockType}][${klt}] 完整处理结果: rsiData=${processResult.rsiDataList.length}, buy=${processResult.buyList.length}, sell=${processResult.sellList.length}`);
     
-    return processResult; // 返回完整的 { rsiDataList, buyList, sellList }
+    return {
+      ...processResult,
+      taskMetrics: {
+        successCount,
+        failureCount,
+        partialCount: processingPartialCount,
+        resultCount: processResult.stockResults.length,
+        sourceSummary,
+        errorSummary,
+      },
+    };
 
   } catch (error) {
-    await finishTaskExecution({ executionId, status: 'FAILED', successCount, failureCount: Math.max(1, failureCount), errorSummary: error instanceof Error ? error.message : String(error) });
+    if (managesExecution) {
+      await finishTaskExecution({ executionId, status: 'FAILED', successCount, failureCount: Math.max(1, failureCount), errorSummary: error instanceof Error ? error.message : String(error) });
+    }
     console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}][${stockType}][${klt}] RSI详细数据获取失败:`, error);
     throw error;
   }

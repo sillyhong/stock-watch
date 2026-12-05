@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import dayjs, { Dayjs } from 'dayjs';
 import {
   Alert, Button, Card, DatePicker, Drawer, Empty, Input, Modal, Pagination, Row, Col,
@@ -10,23 +10,24 @@ import {
 } from '@ant-design/icons';
 import { apiCatalog } from '@/config/apiCatalog';
 import { withAppBasePath } from '@/services/appPath';
+import {
+  getStockTaskTypes,
+  getStockTasks,
+  reconcileStockTaskFilters,
+  externalProviderForView,
+  updateViewFilters,
+  type DataCenterFilterState,
+  type DataCenterFilters,
+  type DataCenterView,
+  type StockTaskOption,
+  type StockTaskType,
+} from './utils/dataCenterFilterState';
+import { LatestRequestGuard } from './utils/latestRequestGuard';
 import styles from './rsi-dashboard.module.css';
 
-type DataView = 'overview' | 'stocks' | 'executions' | 'external';
 type RowData = Record<string, unknown> & { id?: number; created_at?: string; started_at?: string };
-type Filters = {
-  market?: string;
-  taskId?: string;
-  interval?: string;
-  status?: string;
-  taskType?: string;
-  triggerType?: string;
-  stock?: string;
-  category?: string;
-  provider?: string;
-  startDate?: string;
-  endDate?: string;
-};
+type DataView = DataCenterView;
+type Filters = DataCenterFilters;
 type PageResult = { rows: RowData[]; pagination: { page: number; limit: number; total: number; totalPages: number } };
 type OverviewResult = {
   totals: { executions: number; stockResults: number; klines: number; externalRecords: number };
@@ -52,9 +53,48 @@ const taskTypeOptions = [
   { value: 'MAIN_TREND', label: '主涨段' }, { value: 'REUTERS', label: 'Reuters' },
   { value: 'RESEARCH_REPORT', label: '研报' }, { value: 'MAINTENANCE', label: '维护' },
 ];
+const stockTaskTypeLabels: Record<StockTaskType, string> = {
+  RSI: 'RSI', BACKTREND: '回测', MAIN_TREND: '主涨段',
+};
+const stockTaskOptions: StockTaskOption[] = [
+  ...apiCatalog.flatMap((task): StockTaskOption[] => {
+    const taskType: StockTaskType | undefined = task.interval === 'BACKTREND'
+      ? 'BACKTREND'
+      : task.feature === 'RSI' || task.feature === 'MAIN_TREND' ? task.feature : undefined;
+    return taskType && task.market !== 'ALL'
+      ? [{ value: task.id, label: task.title, market: task.market, taskType }]
+      : [];
+  }),
+  { value: 'day-rsi-watch-a-all', label: 'A 股 · 全市场日 RSI', market: 'A', taskType: 'RSI' },
+  { value: 'backtrend-a-all', label: 'A 股 · 全市场日 RSI 回测', market: 'A', taskType: 'BACKTREND' },
+];
 const triggerTypeOptions = [
   { value: 'scheduled', label: '定时' }, { value: 'manual', label: '手动' }, { value: 'api', label: '接口' },
 ];
+const initialFilterState: DataCenterFilterState = {
+  overview: {}, stocks: {}, executions: {}, research: {}, news: {},
+};
+const KLINE_PAGE_SIZE = 100;
+const reportCategoryOptions = [
+  { value: 'DOMESTIC', label: '国内研报' }, { value: 'FOREIGN', label: '国外机构' },
+];
+const newsCategoryOptions = [
+  { value: 'US', label: '美国' }, { value: 'CHINA', label: '中国' }, { value: 'IRAN', label: '伊朗' },
+];
+const externalCategoryLabels: Record<string, string> = {
+  DOMESTIC: '国内研报', FOREIGN: '国外机构', US: '美国', CHINA: '中国', IRAN: '伊朗',
+};
+
+function recordPayload(row: RowData): Record<string, unknown> {
+  if (row.payload && typeof row.payload === 'object') return row.payload as Record<string, unknown>;
+  if (typeof row.payload === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(row.payload);
+      return parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : {};
+    } catch { return {}; }
+  }
+  return {};
+}
 
 function formatDate(value: unknown): string {
   if (!value) return '-';
@@ -67,6 +107,19 @@ function jsonText(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
 }
 
+function executionKlineValue(row: RowData, field: string): React.ReactNode {
+  let snapshot = row.execution_bar;
+  if (typeof snapshot === 'string') {
+    try { snapshot = JSON.parse(snapshot) as unknown; } catch { snapshot = null; }
+  }
+  const value = snapshot && typeof snapshot === 'object' && field in snapshot
+    ? (snapshot as Record<string, unknown>)[field]
+    : row[field];
+  if (value === null || value === undefined) return '-';
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
+  return JSON.stringify(value);
+}
+
 function statusColor(value: unknown): string {
   if (value === 'SUCCESS') return 'success';
   if (value === 'PARTIAL') return 'warning';
@@ -74,13 +127,22 @@ function statusColor(value: unknown): string {
   return 'processing';
 }
 
-function buildQuery(view: string, filters: Filters, page = 1, limit = 25, format?: string): URLSearchParams {
-  const params = new URLSearchParams({ view, page: String(page), limit: String(limit) });
-  const allowed = view === 'executions'
-    ? ['market', 'taskId', 'taskType', 'triggerType', 'interval', 'status', 'category', 'startDate', 'endDate']
-    : view === 'stocks' || view === 'klines'
-      ? ['market', 'taskId', 'taskType', 'interval', 'stock', 'category', 'startDate', 'endDate']
-      : ['provider', 'category', 'stock', 'startDate', 'endDate'];
+function buildQuery(view: DataView | 'klines', filters: Filters, page = 1, limit = 25, format?: string): URLSearchParams {
+  const apiView = view === 'research' || view === 'news' ? 'external' : view;
+  const params = new URLSearchParams({ view: apiView, page: String(page), limit: String(limit) });
+  let allowed: string[];
+  if (view === 'executions') {
+    allowed = ['market', 'taskId', 'taskType', 'triggerType', 'interval', 'status', 'category', 'startDate', 'endDate'];
+  } else if (view === 'stocks') {
+    allowed = ['market', 'taskId', 'taskType', 'interval', 'stock', 'category', 'startDate', 'endDate'];
+  } else if (view === 'klines') {
+    allowed = ['market', 'taskId', 'executionId', 'interval', 'stock', 'startDate', 'endDate'];
+  } else if (view === 'research' || view === 'news') {
+    allowed = ['category', 'stock', 'startDate', 'endDate'];
+    params.set('provider', externalProviderForView(view));
+  } else {
+    allowed = [];
+  }
   allowed.forEach((key) => {
     const value = filters[key as keyof Filters];
     if (value) params.set(key, value);
@@ -92,8 +154,8 @@ function buildQuery(view: string, filters: Filters, page = 1, limit = 25, format
 export default function RSIDashboard() {
   const [view, setView] = useState<DataView>('overview');
   const [page, setPage] = useState(1);
-  const [draft, setDraft] = useState<Filters>({});
-  const [filters, setFilters] = useState<Filters>({});
+  const [draftByView, setDraftByView] = useState<DataCenterFilterState>(initialFilterState);
+  const [filtersByView, setFiltersByView] = useState<DataCenterFilterState>(initialFilterState);
   const [overview, setOverview] = useState<OverviewResult | null>(null);
   const [tableData, setTableData] = useState<PageResult>({ rows: [], pagination: { page: 1, limit: 25, total: 0, totalPages: 0 } });
   const [loading, setLoading] = useState(false);
@@ -101,9 +163,19 @@ export default function RSIDashboard() {
   const [selectedStock, setSelectedStock] = useState<RowData | null>(null);
   const [klines, setKlines] = useState<PageResult['rows']>([]);
   const [klinesLoading, setKlinesLoading] = useState(false);
+  const [klinePagination, setKlinePagination] = useState({ page: 1, total: 0 });
+  const [klineAssociationMode, setKlineAssociationMode] = useState<'exact' | 'legacy-estimated'>('exact');
+  const klineRequestGuard = useRef(new LatestRequestGuard());
   const [exporting, setExporting] = useState(false);
+  const draft = draftByView[view];
+  const filters = filtersByView[view];
 
   const taskChoices = useMemo(() => taskOptions.map(({ value, label }) => ({ value, label })), []);
+  const stockTaskTypeChoices = getStockTaskTypes(stockTaskOptions, draft.market)
+    .map((value) => ({ value, label: stockTaskTypeLabels[value] }));
+  const stockTaskChoices = getStockTasks(stockTaskOptions, draft.market, draft.taskType)
+    .map(({ value, label }) => ({ value, label }));
+  const isExternalView = view === 'research' || view === 'news';
 
   async function loadOverview() {
     const response = await fetch(withAppBasePath('/api/data-center?view=overview'), { cache: 'no-store' });
@@ -157,32 +229,51 @@ export default function RSIDashboard() {
     }
   }
 
-  async function showKlines(record: RowData) {
-    setSelectedStock(record);
+  async function showKlines(record: RowData, requestedPage = 1, isNewSelection = true) {
+    const requestId = klineRequestGuard.current.begin();
+    if (isNewSelection) {
+      setSelectedStock(record);
+      setKlines([]);
+      setKlineAssociationMode('exact');
+      setKlinePagination({ page: 1, total: 0 });
+    }
     setKlinesLoading(true);
     try {
       const query = buildQuery('klines', {
         market: String(record.market_type ?? ''),
+        executionId: record.execution_id == null ? undefined : String(record.execution_id),
         interval: String(record.interval_code ?? ''),
         stock: String(record.stock_code ?? ''),
-      }, 1, 100);
+      }, requestedPage, KLINE_PAGE_SIZE);
       const response = await fetch(withAppBasePath(`/api/data-center?${query}`), { cache: 'no-store' });
       const payload = await response.json();
       if (!response.ok || !payload.success) throw new Error(payload.error || '读取 K 线失败');
+      if (!klineRequestGuard.current.isCurrent(requestId)) return;
       setKlines(payload.rows);
+      setKlinePagination({ page: payload.pagination.page, total: payload.pagination.total });
+      setKlineAssociationMode(payload.associationMode === 'legacy-estimated' ? 'legacy-estimated' : 'exact');
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '读取 K 线失败');
+      if (klineRequestGuard.current.isCurrent(requestId)) {
+        setKlines([]);
+        setKlinePagination({ page: requestedPage, total: 0 });
+        message.error(error instanceof Error ? error.message : '读取 K 线失败');
+      }
     } finally {
-      setKlinesLoading(false);
+      if (klineRequestGuard.current.isCurrent(requestId)) setKlinesLoading(false);
     }
   }
 
   function updateDraft(key: keyof Filters, value?: string) {
-    setDraft((current) => ({ ...current, [key]: value || undefined }));
+    setDraftByView((current) => updateViewFilters(current, view, (active) => {
+      if (view === 'stocks' && (key === 'market' || key === 'taskType')) {
+        return reconcileStockTaskFilters(active, key, value, stockTaskOptions);
+      }
+      return { ...active, [key]: value || undefined };
+    }));
   }
 
   function applyFilters() {
-    setFilters({ ...draft });
+    setFiltersByView((current) => updateViewFilters(current, view, () => ({ ...draft })));
     setPage(1);
   }
 
@@ -214,25 +305,69 @@ export default function RSIDashboard() {
     { title: '详情', key: 'detail', fixed: 'right', width: 90, render: (_, row) => <Button size="small" onClick={() => setDetail(row)}>查看</Button> },
   ];
 
-  const externalColumns: ColumnsType<RowData> = [
-    { title: '来源', dataIndex: 'provider', width: 120, render: (value) => <Tag color={value === 'REUTERS' ? 'blue' : 'cyan'}>{String(value)}</Tag> },
-    { title: '数据类型', dataIndex: 'data_type', width: 160 },
-    { title: '分类', dataIndex: 'category', width: 130 },
-    { title: '标题', dataIndex: 'title', ellipsis: true },
+  const researchColumns: ColumnsType<RowData> = [
+    { title: '机构', width: 160, render: (_, row) => {
+      const payload = recordPayload(row);
+      return String(payload.securities || payload.companyName || '-');
+    } },
+    { title: '研报分类', dataIndex: 'category', width: 130, render: (value) => externalCategoryLabels[String(value)] || String(value || '-') },
+    { title: '研报类型 / 行业', width: 170, render: (_, row) => {
+      const payload = recordPayload(row);
+      return [payload.reportType, payload.industry].filter(Boolean).map(String).join(' · ') || '-';
+    } },
+    { title: '覆盖标的', width: 180, render: (_, row) => {
+      const payload = recordPayload(row);
+      const name = payload.stockName || payload.companyName;
+      const code = payload.stockCode || payload.companycode;
+      return [name, code].filter(Boolean).map(String).join(' · ') || '-';
+    } },
+    { title: '研报标题', dataIndex: 'title', ellipsis: true },
     { title: '发布时间', dataIndex: 'published_at', width: 170, render: formatDate },
     { title: '首次入库', dataIndex: 'created_at', width: 170, render: formatDate },
     { title: '详情', key: 'detail', fixed: 'right', width: 90, render: (_, row) => <Button size="small" onClick={() => setDetail(row)}>查看</Button> },
   ];
 
-  const klineColumns: ColumnsType<RowData> = [
-    { title: 'K 线时间', dataIndex: 'bar_time', width: 180, render: formatDate },
-    { title: '开', dataIndex: 'open_price' }, { title: '高', dataIndex: 'high_price' },
-    { title: '低', dataIndex: 'low_price' }, { title: '收', dataIndex: 'close_price' },
-    { title: '成交量', dataIndex: 'volume' }, { title: '成交额', dataIndex: 'amount' },
-    { title: '来源', dataIndex: 'source_provider' },
+  const newsColumns: ColumnsType<RowData> = [
+    { title: '地区', dataIndex: 'category', width: 100, render: (value) => <Tag color="blue">{externalCategoryLabels[String(value)] || String(value || '-')}</Tag> },
+    { title: '新闻标题', dataIndex: 'title', ellipsis: true, render: (value, row) => {
+      const translatedTitle = String(recordPayload(row).translatedTitle || '').trim();
+      const originalTitle = String(value || '-');
+      return translatedTitle && translatedTitle !== originalTitle
+        ? <><strong>{translatedTitle}</strong><br /><Typography.Text type="secondary">{originalTitle}</Typography.Text></>
+        : originalTitle;
+    } },
+    { title: '发布时间', dataIndex: 'published_at', width: 170, render: formatDate },
+    { title: '首次入库', dataIndex: 'created_at', width: 170, render: formatDate },
+    { title: '原文', width: 80, render: (_, row) => {
+      const url = recordPayload(row).url;
+      return typeof url === 'string' && url ? <a href={url} target="_blank" rel="noreferrer">打开</a> : '-';
+    } },
+    { title: '详情', key: 'detail', fixed: 'right', width: 90, render: (_, row) => <Button size="small" onClick={() => setDetail(row)}>查看</Button> },
   ];
 
-  const activeColumns = view === 'stocks' ? stockColumns : view === 'executions' ? executionColumns : externalColumns;
+  const klineColumns: ColumnsType<RowData> = [
+    { title: 'K 线时间', dataIndex: 'bar_time', width: 180, render: (_, row) => formatDate(executionKlineValue(row, 'bar_time')) },
+    { title: '开', dataIndex: 'open_price', render: (_, row) => executionKlineValue(row, 'open_price') },
+    { title: '高', dataIndex: 'high_price', render: (_, row) => executionKlineValue(row, 'high_price') },
+    { title: '低', dataIndex: 'low_price', render: (_, row) => executionKlineValue(row, 'low_price') },
+    { title: '收', dataIndex: 'close_price', render: (_, row) => executionKlineValue(row, 'close_price') },
+    { title: '成交量', dataIndex: 'volume', render: (_, row) => executionKlineValue(row, 'volume') },
+    { title: '成交额', dataIndex: 'amount', render: (_, row) => executionKlineValue(row, 'amount') },
+    { title: '快照状态', width: 110, render: (_, row) => row.execution_bar
+      ? <Tag color="success">本次执行</Tag>
+      : klineAssociationMode === 'legacy-estimated'
+        ? <Tag color="warning">估算关联</Tag>
+        : <Tag color="warning">当前投影</Tag> },
+    { title: '来源', dataIndex: 'source_provider', render: (_, row) => executionKlineValue(row, 'source_provider') },
+    { title: '原始行情', width: 100, render: (_, row) => row.execution_raw_bar
+      ? <Button size="small" onClick={() => setDetail({ ...row, raw_bar: row.execution_raw_bar })}>查看</Button>
+      : <Typography.Text type="secondary">无快照</Typography.Text> },
+  ];
+
+  const activeColumns = view === 'stocks' ? stockColumns
+    : view === 'executions' ? executionColumns
+      : view === 'research' ? researchColumns
+        : newsColumns;
 
   return (
     <main className={styles.page}>
@@ -243,7 +378,7 @@ export default function RSIDashboard() {
           <Typography.Paragraph className={styles.subtitle}>跨市场行情、指标结果、任务执行与外部研报的统一历史视图。</Typography.Paragraph>
         </div>
         <Space wrap>
-          <Button icon={<ReloadOutlined />} onClick={() => { if (view === 'overview') void loadOverview(); else setFilters({ ...filters }); }}>刷新</Button>
+          <Button icon={<ReloadOutlined />} onClick={() => { if (view === 'overview') void loadOverview(); else setFiltersByView((current) => ({ ...current, [view]: { ...filters } })); }}>刷新</Button>
           {view !== 'overview' && <Button type="primary" icon={<DownloadOutlined />} loading={exporting} onClick={() => void exportCurrentView()}>导出 CSV</Button>}
         </Space>
       </header>
@@ -258,7 +393,8 @@ export default function RSIDashboard() {
             { key: 'overview', label: '总览' },
             { key: 'stocks', label: '股票数据' },
             { key: 'executions', label: '执行记录' },
-            { key: 'external', label: '研报与新闻' },
+            { key: 'research', label: '研报' },
+            { key: 'news', label: '新闻' },
           ]}
         />
 
@@ -288,16 +424,19 @@ export default function RSIDashboard() {
         ) : (
           <>
             <div className={styles.filters}>
-              {view !== 'external' && <Select allowClear placeholder="市场" options={marketOptions} value={draft.market} onChange={(value) => updateDraft('market', value)} className={styles.filterControl} />}
-              {view !== 'external' && <Select allowClear showSearch optionFilterProp="label" placeholder="任务" options={taskChoices} value={draft.taskId} onChange={(value) => updateDraft('taskId', value)} className={styles.filterControlWide} />}
-              {(view === 'executions' || view === 'stocks') && <Select allowClear placeholder="任务类型" options={taskTypeOptions} value={draft.taskType} onChange={(value) => updateDraft('taskType', value)} className={styles.filterControl} />}
+              {!isExternalView && <Select allowClear placeholder="市场" options={marketOptions} value={draft.market} onChange={(value) => updateDraft('market', value)} className={styles.filterControl} />}
+              {view === 'stocks' && <Select allowClear placeholder="任务类型" options={stockTaskTypeChoices} value={draft.taskType} onChange={(value) => updateDraft('taskType', value)} className={styles.filterControl} />}
+              {view === 'stocks' && <Select allowClear showSearch optionFilterProp="label" placeholder="任务" options={stockTaskChoices} value={draft.taskId} onChange={(value) => updateDraft('taskId', value)} className={styles.filterControlWide} />}
+              {view === 'executions' && <Select allowClear showSearch optionFilterProp="label" placeholder="任务" options={taskChoices} value={draft.taskId} onChange={(value) => updateDraft('taskId', value)} className={styles.filterControlWide} />}
+              {view === 'executions' && <Select allowClear placeholder="任务类型" options={taskTypeOptions} value={draft.taskType} onChange={(value) => updateDraft('taskType', value)} className={styles.filterControl} />}
               {view === 'executions' && <Select allowClear placeholder="触发方式" options={triggerTypeOptions} value={draft.triggerType} onChange={(value) => updateDraft('triggerType', value)} className={styles.filterControl} />}
-              {view !== 'external' && <Select allowClear placeholder="周期" options={intervalOptions} value={draft.interval} onChange={(value) => updateDraft('interval', value)} className={styles.filterControl} />}
+              {!isExternalView && <Select allowClear placeholder="周期" options={intervalOptions} value={draft.interval} onChange={(value) => updateDraft('interval', value)} className={styles.filterControl} />}
               {view === 'executions' && <Select allowClear placeholder="状态" options={['RUNNING', 'SUCCESS', 'PARTIAL', 'FAILED'].map((value) => ({ value, label: value }))} value={draft.status} onChange={(value) => updateDraft('status', value)} className={styles.filterControl} />}
-              {view === 'external' && <Select allowClear placeholder="来源" options={[{ value: 'REUTERS', label: 'Reuters' }, { value: 'BAOGAO', label: '每日研报' }]} value={draft.provider} onChange={(value) => updateDraft('provider', value)} className={styles.filterControl} />}
-              {view === 'external' ? <Select allowClear placeholder="新闻 / 研报分类" options={[{ value: 'US', label: 'Reuters · US' }, { value: 'CHINA', label: 'Reuters · China' }, { value: 'IRAN', label: 'Reuters · Iran' }, { value: 'DOMESTIC', label: '国内研报' }, { value: 'FOREIGN', label: '国外机构' }]} value={draft.category} onChange={(value) => updateDraft('category', value)} className={styles.filterControl} /> : <Input allowClear placeholder={view === 'stocks' ? '股票代码 / 名称' : '分类来源'} value={view === 'stocks' ? draft.stock : draft.category} onChange={(event) => updateDraft(view === 'stocks' ? 'stock' : 'category', event.target.value)} className={styles.filterControlWide} />}
+              {isExternalView && <Select allowClear placeholder={view === 'research' ? '研报分类' : '新闻地区'} options={view === 'research' ? reportCategoryOptions : newsCategoryOptions} value={draft.category} onChange={(value) => updateDraft('category', value)} className={styles.filterControl} />}
+              {view === 'stocks' && <Input allowClear placeholder="股票代码 / 名称" value={draft.stock} onChange={(event) => updateDraft('stock', event.target.value)} className={styles.filterControlWide} />}
+              {view === 'executions' && <Input allowClear placeholder="分类来源" value={draft.category} onChange={(event) => updateDraft('category', event.target.value)} className={styles.filterControlWide} />}
               {view === 'stocks' && <Input allowClear placeholder="股票分类" value={draft.category} onChange={(event) => updateDraft('category', event.target.value)} className={styles.filterControlWide} />}
-              {view === 'external' && <Input allowClear placeholder="标题关键词" value={draft.stock} onChange={(event) => updateDraft('stock', event.target.value)} className={styles.filterControlWide} />}
+              {isExternalView && <Input allowClear placeholder="标题关键词" value={draft.stock} onChange={(event) => updateDraft('stock', event.target.value)} className={styles.filterControlWide} />}
               <DatePicker.RangePicker
                 value={draft.startDate && draft.endDate ? [dayjs(draft.startDate), dayjs(draft.endDate)] as [Dayjs, Dayjs] : null}
                 onChange={(dates) => { updateDraft('startDate', dates?.[0]?.format('YYYY-MM-DD')); updateDraft('endDate', dates?.[1]?.format('YYYY-MM-DD')); }}
@@ -307,7 +446,12 @@ export default function RSIDashboard() {
             </div>
             <div className={styles.tableMeta}>
               <Typography.Text type="secondary">匹配 {tableData.pagination.total.toLocaleString()} 条</Typography.Text>
-              <Typography.Text type="secondary">点击股票数据中的 K 线查看已持久化行情</Typography.Text>
+              <Typography.Text type="secondary">
+                {view === 'stocks' ? '点击 K 线查看该次任务对应的已持久化行情'
+                  : view === 'research' ? '仅显示 Baogao 国内研报与国外机构研报'
+                    : view === 'news' ? '仅显示 Reuters 新闻，含翻译标题与原文链接'
+                      : '点击执行记录可查看任务详情'}
+              </Typography.Text>
             </div>
             <Table<RowData>
               rowKey="id"
@@ -326,8 +470,13 @@ export default function RSIDashboard() {
       <Modal title="执行 / 数据记录详情" open={Boolean(detail)} onCancel={() => setDetail(null)} footer={null} width={760}>
         {detail && <pre className={styles.json}>{jsonText(detail)}</pre>}
       </Modal>
-      <Drawer title={selectedStock ? `${selectedStock.stock_name} · ${selectedStock.stock_code} K 线` : 'K 线'} width="min(960px, 96vw)" open={Boolean(selectedStock)} onClose={() => setSelectedStock(null)}>
+      <Drawer title={selectedStock ? `${selectedStock.stock_name} · ${selectedStock.stock_code} K 线` : 'K 线'} width="min(960px, 96vw)" open={Boolean(selectedStock)} onClose={() => { klineRequestGuard.current.invalidate(); setSelectedStock(null); setKlines([]); setKlinePagination({ page: 1, total: 0 }); setKlinesLoading(false); }}>
+        {klineAssociationMode === 'legacy-estimated' && <Alert showIcon type="warning" message="历史 K 线关联为估算" description="该次执行没有精确的 K 线关联记录。以下数据按股票、市场、周期及执行时间窗匹配，仅供历史兼容参考，不代表可证明的逐次执行关联。" />}
+        {klineAssociationMode === 'exact' && <Alert showIcon type="info" message={klines.some((row) => row.execution_bar)
+          ? klines.every((row) => row.execution_bar) ? '表格展示本次执行的行情快照' : '本页部分行情缺少执行快照，已标记并回退当前标准行情'
+          : '该执行没有行情快照，表格回退展示当前标准行情'} description="逐行状态列区分执行快照和当前投影；点击“原始行情”可查看供应商返回的完整 bar 数据。" />}
         <Table<RowData> rowKey="id" loading={klinesLoading} dataSource={klines} columns={klineColumns} pagination={false} scroll={{ x: 700, y: 'calc(100vh - 180px)' }} />
+        {klinePagination.total > KLINE_PAGE_SIZE && <div className={styles.pagination}><Pagination current={klinePagination.page} pageSize={KLINE_PAGE_SIZE} total={klinePagination.total} showSizeChanger={false} onChange={(nextPage) => { if (selectedStock) void showKlines(selectedStock, nextPage, false); }} /></div>}
       </Drawer>
     </main>
   );

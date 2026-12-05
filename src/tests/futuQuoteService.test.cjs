@@ -59,6 +59,9 @@ async function run() {
   assert.equal(requests[1].searchParams.get('next_time'), '123');
   assert.equal(result.code, '300085');
   assert.equal(result.klines.length, 2);
+  assert.equal(result.rawKlines.length, 2);
+  assert.equal(result.rawKlineFormat, 'futu-openapi-bar');
+  assert.equal(result.rawKlines[0].time_key, bar('2026-11-23', 9).time_key);
   assert.ok(result.klines[0].startsWith('2026-11-23 09:30,'));
   assert.deepEqual(result.klines[0].split(',').slice(-3), ['1000', '10000', '37.5']);
   axios.get = async () => ({ data: { ret_code: 0, data: { kline_list: [bar('2026-11-24', 10)] } } });

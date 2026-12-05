@@ -59,6 +59,9 @@ async function run() {
     assert.equal(data.code, '300085');
     assert.equal(data.market, 0);
     assert.equal(data.klines.length, 1);
+    assert.equal(data.rawKlines.length, 1);
+    assert.equal(data.rawKlineFormat, 'futu-web-bar');
+    assert.equal(data.rawKlines[0].o, example.o, 'the original Futu quote object passes through alongside CSV normalization');
     const fields = data.klines[0].split(',');
     assert.equal(fields[0], Number(klt) >= 101 ? '2026-11-25' : '2026-11-25 15:00');
     assert.equal(Number(fields[5]), 539917.66);

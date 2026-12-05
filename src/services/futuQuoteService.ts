@@ -5,7 +5,15 @@ import { shouldRequestUSAllSessions } from './usMarketSchedule';
 
 type Bar = { time_key?: number; date?: number; open?: number; close?: number; high?: number; low?: number; volume?: number; turnover?: number; last_close?: number; change_rate?: number; turnover_rate?: number; name?: string; sc_name?: string };
 type Payload = { ret_code?: number; ret_msg?: string; data?: { kline_list?: Bar[]; next_time?: number }; pagination?: { has_more?: boolean; next_page_token?: string } };
-type EastmoneyData = { code: string; market: number; name: string; preKPrice: number; klines: string[] };
+type EastmoneyData = {
+  code: string;
+  market: number;
+  name: string;
+  preKPrice: number;
+  klines: string[];
+  rawKlines?: unknown[];
+  rawKlineFormat?: string;
+};
 
 const types: Record<number, number> = { 5: 6, 15: 7, 30: 8, 60: 9, 101: 2, 102: 3, 103: 4 };
 let cachedToken = '';
@@ -125,5 +133,13 @@ async function fetchFutuOpenApiKlines(secid: string, klt: number, options: { sta
     const amplitude = last ? (Number(bar.high) - Number(bar.low)) / last * 100 : 0;
     return [date, bar.open, bar.close, bar.high, bar.low, bar.volume, bar.turnover, amplitude, bar.change_rate ?? 0, last ? Number(bar.close) - last : 0, bar.turnover_rate ?? 0, bar.volume, bar.turnover, amplitude].join(',');
   });
-  return { market, code: secid.split('.')[1], name: selected[0].sc_name || selected[0].name || symbol, preKPrice: Number(selected[0].last_close) || 0, klines };
+  return {
+    market,
+    code: secid.split('.')[1],
+    name: selected[0].sc_name || selected[0].name || symbol,
+    preKPrice: Number(selected[0].last_close) || 0,
+    klines,
+    rawKlines: selected,
+    rawKlineFormat: 'futu-openapi-bar',
+  };
 }

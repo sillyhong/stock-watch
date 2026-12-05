@@ -23,7 +23,7 @@ const config = {
 const headers = { randomDelay: async () => {}, getRandomUserAgent: () => '', getRandomUserToken: () => '', randomFromArray: () => '', randomIP: () => '' };
 const futu = {
   futuFallbackEnabled: () => enabled,
-  fetchFutuKlines: async (stock, klt, options) => { calls.push({ stock, klt, options }); return { market: 0, code: stock.split('.')[1], name: 'test', klines: ['futu'] }; },
+  fetchFutuKlines: async (stock, klt, options) => { calls.push({ stock, klt, options }); return { market: 0, code: stock.split('.')[1], name: 'test', klines: ['futu'], rawKlines: [{ k: 123, vendorExtension: 'preserved' }], rawKlineFormat: 'futu-web-bar' }; },
 };
 const loaded = new Module(file, module);
 loaded.filename = file;
@@ -47,6 +47,7 @@ async function run() {
   assert.equal(calls[0].options.end, '2026-11-20');
   assert.equal(result.results[0].response.data.data.klines[0], 'original');
   assert.equal(result.results[1].response.data.data.klines[0], 'futu');
+  assert.deepEqual(result.results[1].response.data.data.rawKlines[0], { k: 123, vendorExtension: 'preserved' }, 'fallback envelope preserves direct provider bars for task persistence');
   enabled = false;
   calls.length = 0;
   const disabled = await loaded.exports.batchFetchStockData(params);

@@ -383,6 +383,7 @@ export const fetchAMainTrend = async (params: IFetchMainTrendParams = {}): Promi
   let partialCount = 0;
   const analysisErrors: string[] = [];
   let emailSent = false;
+  let emailError: string | null = null;
   let dataContext: {
     executionId: number | null;
     taskId: string;
@@ -392,6 +393,7 @@ export const fetchAMainTrend = async (params: IFetchMainTrendParams = {}): Promi
     categoriesByCode: Record<string, string[]>;
     sourceByStock: Record<string, string[]>;
     persistenceErrors: string[];
+    persistenceFailureCount: { count: number };
   } | undefined;
   
   try {
@@ -431,6 +433,7 @@ export const fetchAMainTrend = async (params: IFetchMainTrendParams = {}): Promi
       categoriesByCode: poolSnapshot.categoriesByCode,
       sourceByStock: {},
       persistenceErrors: [],
+      persistenceFailureCount: { count: 0 },
     };
     
     // ================================= 批量检测主涨段 =================================
@@ -494,7 +497,8 @@ export const fetchAMainTrend = async (params: IFetchMainTrendParams = {}): Promi
       try {
         await sendMainTrendEmailNotification(mainTrendList, currentDate, config);
         emailSent = true;
-      } catch (emailError) {
+      } catch (caughtEmailError) {
+        emailError = caughtEmailError instanceof Error ? caughtEmailError.message : String(caughtEmailError);
         console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] 邮件发送失败:`, emailError);
       }
     }
@@ -507,16 +511,23 @@ export const fetchAMainTrend = async (params: IFetchMainTrendParams = {}): Promi
     const unprocessedCount = Math.max(0, stocks.length - analyzedCount - failedCount);
     const failureCount = failedCount + partialCount + unprocessedCount;
     if (unprocessedCount) analysisErrors.push(`Processing stopped before ${unprocessedCount} stocks were analyzed.`);
+    const emailErrorSummary = emailError ? `Email send failed: ${emailError}` : null;
+    const uniqueAnalysisErrors = [...new Set(analysisErrors)];
+    const errorSummary = [
+      emailErrorSummary,
+      ...uniqueAnalysisErrors.slice(0, emailErrorSummary ? 9 : 10),
+    ].filter(Boolean).join('\n').slice(0, 4000) || null;
     await finishTaskExecution({
       executionId,
-      status: failureCount === 0 ? 'SUCCESS' : analyzedCount > 0 ? 'PARTIAL' : 'FAILED',
+      status: emailError ? (analyzedCount > 0 ? 'PARTIAL' : 'FAILED') : failureCount === 0 ? 'SUCCESS' : analyzedCount > 0 ? 'PARTIAL' : 'FAILED',
       successCount: Math.max(0, analyzedCount - partialCount),
       failureCount,
       resultCount: signalCount,
       sourceSummary,
-      errorSummary: analysisErrors.length ? [...new Set(analysisErrors)].slice(0, 10).join('\n').slice(0, 4000) : null,
+      errorSummary,
       emailSent,
       persistenceErrors: dataContext.persistenceErrors,
+      persistenceFailureCount: dataContext.persistenceFailureCount.count,
     });
     
     return mainTrendList;

@@ -9,6 +9,8 @@ export interface TaskDataContextValue {
   categoriesByCode?: Record<string, string[]>;
   sourceByStock?: Record<string, string[]>;
   persistenceErrors?: string[];
+  persistenceFailureCount?: { count: number };
+  invalidKlineSummary?: { total: number; byKind: Record<string, number>; sampleStocks: string[]; logged?: boolean };
 }
 
 const storage = new AsyncLocalStorage<TaskDataContextValue>();

@@ -5,7 +5,7 @@ const Module = require('node:module');
 const path = require('node:path');
 const ts = require('typescript');
 
-function loadCoordinator({ analysisStatus = 'FAILED' } = {}) {
+function loadCoordinator({ analysisStatus = 'FAILED', emailError = null, analysisErrorCount = 1 } = {}) {
   const file = path.resolve(__dirname, '../pages/utils/fetchMainTrendAndSendEmail.ts');
   const calls = { executions: [], results: [], finished: [] };
   const failedRow = {
@@ -19,12 +19,20 @@ function loadCoordinator({ analysisStatus = 'FAILED' } = {}) {
   };
   const mocks = {
     './mainTrendProcessor': {
-      detectMainTrendBatch: async (_stocks, _config, onAnalyzed) => { await onAnalyzed([failedRow]); return failedRow.isMainTrend ? [failedRow] : []; },
+      detectMainTrendBatch: async (_stocks, _config, onAnalyzed) => {
+        const rows = Array.from({ length: analysisErrorCount }, (_, index) => ({
+          ...failedRow,
+          stockCode: `0.${300001 + index}`,
+          analysisError: `fixture quote failure ${index + 1}`,
+        }));
+        await onAnalyzed(rows);
+        return rows.filter((row) => row.isMainTrend);
+      },
     },
     '../interface': { EStockType: { A: 'A', HK: 'HK', US: 'US' }, EKLT: { DAY: 101, '15M': 15 } },
     '@/services/stockPoolService': { getTaskStockSnapshot: async () => ({ taskId: 'main-trend-15m-a', market: 'A', stocks: ['0.300001'], sources: ['sector:A/cpo'], version: 2, categoriesByCode: { '0.300001': ['sector:A/cpo'] } }) },
     './config': { EReqType: { EASY_MONEY: 'easy' } },
-    './emailNotifier': { getStockMailer: async () => ({ sendMail: async () => {} }) },
+    './emailNotifier': { getStockMailer: () => ({ sendMail: async () => { if (emailError) throw new Error(emailError); } }) },
     '@/services/mailConfiguration': { getMailAddresses: () => [], sanitizeMailError: (error) => String(error) },
     './mainTrendConfig': { DEFAULT_MAIN_TREND_CONFIG: { A: {} } },
     '@/services/taskDataStore': {
@@ -85,4 +93,30 @@ test('main trend marks all-partial usable results as partial, not failed', async
   assert.equal(calls.finished[0].status, 'PARTIAL');
   assert.equal(calls.finished[0].successCount, 0);
   assert.equal(calls.finished[0].failureCount, 1);
+});
+
+test('main trend records email delivery failure in execution history', async () => {
+  const { fetch, calls } = loadCoordinator({ analysisStatus: 'PARTIAL', emailError: 'mail unavailable' });
+  const config = {
+    name: 'fixture', marketType: 'A', eltConfig: 15,
+    macd: { description: 'MACD' }, ma: { description: 'MA' }, boll: { description: 'BOLL' },
+  };
+  await fetch({ config, stockType: 'A', reqType: 'easy', sendEmail: true, triggerType: 'manual' });
+
+  assert.equal(calls.finished[0].emailSent, false);
+  assert.equal(calls.finished[0].status, 'PARTIAL');
+  assert.match(calls.finished[0].errorSummary, /Email send failed:.*mail unavailable/);
+});
+
+test('main trend preserves email error when analysis summary has many entries', async () => {
+  const { fetch, calls } = loadCoordinator({ analysisStatus: 'PARTIAL', emailError: 'mail unavailable', analysisErrorCount: 12 });
+  const config = {
+    name: 'fixture', marketType: 'A', eltConfig: 15,
+    macd: { description: 'MACD' }, ma: { description: 'MA' }, boll: { description: 'BOLL' },
+  };
+  await fetch({ config, stockType: 'A', reqType: 'easy', sendEmail: true, triggerType: 'manual' });
+
+  assert.equal(calls.finished[0].emailSent, false);
+  assert.match(calls.finished[0].errorSummary, /^Email send failed: Error: mail unavailable/);
+  assert.doesNotMatch(calls.finished[0].errorSummary, /fixture quote failure 12/);
 });

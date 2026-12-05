@@ -7,7 +7,15 @@ export type StockInfo = { name: string; stockCode: string; stockId: string | num
 type SearchItem = { stockSymbol?: unknown; stockName?: unknown; stockId?: unknown; market?: unknown; marketType?: unknown };
 type WebBar = { k?: number; o?: string | number; c?: string | number; h?: string | number; l?: string | number; v?: number; t?: number; r?: number | null; lc?: number; cp?: string | number };
 export type FutuQuoteOptions = { start: string; end: string; limit?: number; adjustment?: number };
-export type FutuEastmoneyData = { code: string; market: number; name: string; preKPrice: number; klines: string[] };
+export type FutuEastmoneyData = {
+  code: string;
+  market: number;
+  name: string;
+  preKPrice: number;
+  klines: string[];
+  rawKlines?: unknown[];
+  rawKlineFormat?: string;
+};
 
 const KLINE_TYPES: Record<number, string> = { 5: '6', 15: '7', 30: '8', 60: '9', 101: '2', 102: '3', 103: '4' };
 const USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Safari/605.1.15';
@@ -246,5 +254,13 @@ export async function fetchFutuWebKlines(secid: string, klt: number, options: Fu
     const turnoverRate = typeof bar.r === 'number' && Number.isFinite(bar.r) ? bar.r * 100 : 0;
     return [date, open, close, high, low, eastVolume, turnover, amplitude, changeRate, change, turnoverRate, eastVolume, turnover, amplitude].join(',');
   });
-  return { market, code, name: info.name, preKPrice: Number(selected[0].bar.lc), klines };
+  return {
+    market,
+    code,
+    name: info.name,
+    preKPrice: Number(selected[0].bar.lc),
+    klines,
+    rawKlines: selected.map(({ bar }) => bar),
+    rawKlineFormat: 'futu-web-bar',
+  };
 }
