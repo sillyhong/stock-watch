@@ -27,7 +27,7 @@
 import dayjs, { Dayjs } from "dayjs";
 import { detectMainTrendBatch, IMainTrendResult } from "./mainTrendProcessor";
 import { EStockType, EKLT } from "../interface";
-import { getTaskStocks } from "@/services/stockPoolService";
+import { getTaskStockSnapshot } from "@/services/stockPoolService";
 import { EReqType } from "./config";
 import { getStockMailer } from "./emailNotifier";
 import { getMailAddresses, sanitizeMailError } from "@/services/mailConfiguration";
@@ -35,6 +35,9 @@ import {
   IMainTrendConditionConfig, 
   DEFAULT_MAIN_TREND_CONFIG
 } from "./mainTrendConfig";
+import { finishTaskExecution, saveStockTaskResults, startTaskExecution } from '@/services/taskDataStore';
+import { withTaskDataContext } from '@/services/taskDataContext';
+import { getTaskTriggerType } from '@/services/taskTriggerContext';
 
 /**
  * 主涨段检测参数接口
@@ -46,6 +49,7 @@ export interface IFetchMainTrendParams {
   sendEmail?: boolean;
   config?: IMainTrendConditionConfig;  // 主涨段条件配置
   stockType?: EStockType;  // 股票市场类型
+  triggerType?: 'scheduled' | 'manual' | 'api';
 }
 
 /**
@@ -370,6 +374,25 @@ export const fetchAMainTrend = async (params: IFetchMainTrendParams = {}): Promi
   const stockType = paramStockType || EStockType.A;
   const config = paramConfig || DEFAULT_MAIN_TREND_CONFIG[stockType];
   const marketName = getMarketName(config.marketType);
+  const interval = config.eltConfig === EKLT.DAY ? 'day' : `${config.eltConfig}m`;
+  const taskId = `main-trend-${interval}-${config.marketType.toLowerCase()}`;
+  let executionId: number | null = null;
+  let executionStartAttempted = false;
+  let analyzedCount = 0;
+  let failedCount = 0;
+  let partialCount = 0;
+  const analysisErrors: string[] = [];
+  let emailSent = false;
+  let dataContext: {
+    executionId: number | null;
+    taskId: string;
+    taskType: string;
+    marketType: string;
+    intervalCode: string;
+    categoriesByCode: Record<string, string[]>;
+    sourceByStock: Record<string, string[]>;
+    persistenceErrors: string[];
+  } | undefined;
   
   try {
     console.log(`\n========== 开始${marketName}主涨段监控 ==========`);
@@ -380,14 +403,35 @@ export const fetchAMainTrend = async (params: IFetchMainTrendParams = {}): Promi
     
     // ================================= 获取股票列表 =================================
     // 使用日线的股票列表（根据市场类型）
-    const interval = config.eltConfig === EKLT.DAY ? 'day' : `${config.eltConfig}m`;
-    const stockLists = await getTaskStocks(`main-trend-${interval}-${config.marketType.toLowerCase()}`);
+    const poolSnapshot = await getTaskStockSnapshot(taskId);
+    const stockLists = poolSnapshot.stocks;
     
     if (!stockLists || stockLists.length === 0) {
       throw new Error(`未找到${marketName}股票列表`);
     }
     
     console.log(`股票数量: ${stockLists.length}`);
+    executionStartAttempted = true;
+    executionId = await startTaskExecution({
+      taskId,
+      taskType: 'MAIN_TREND',
+      marketType: config.marketType,
+      intervalCode: interval.toUpperCase(),
+      triggerType: params.triggerType ?? getTaskTriggerType(),
+      poolSources: poolSnapshot.sources,
+      poolVersion: poolSnapshot.version,
+      requestedCount: stockLists.length,
+    });
+    dataContext = {
+      executionId,
+      taskId,
+      taskType: 'MAIN_TREND',
+      marketType: config.marketType,
+      intervalCode: interval.toUpperCase(),
+      categoriesByCode: poolSnapshot.categoriesByCode,
+      sourceByStock: {},
+      persistenceErrors: [],
+    };
     
     // ================================= 批量检测主涨段 =================================
     // 将股票列表转换为所需格式
@@ -396,7 +440,44 @@ export const fetchAMainTrend = async (params: IFetchMainTrendParams = {}): Promi
       name: code // 简单使用代码作为名称，实际会在检测时从API获取真实名称
     }));
     
-    const mainTrendList = await detectMainTrendBatch(stocks, config);
+    let signalCount = 0;
+    const mainTrendList = await withTaskDataContext(dataContext, () => detectMainTrendBatch(stocks, config, async (batch) => {
+      failedCount += batch.filter((row) => row.analysisStatus === 'FAILED').length;
+      partialCount += batch.filter((row) => row.analysisStatus === 'PARTIAL').length;
+      analyzedCount += batch.filter((row) => row.analysisStatus !== 'FAILED').length;
+      signalCount += batch.filter((row) => row.isMainTrend).length;
+      analysisErrors.push(...batch.flatMap((row) => row.analysisError ? [`${row.stockCode}: ${row.analysisError}`] : []));
+      await saveStockTaskResults({
+        executionId,
+        taskId,
+        taskType: 'MAIN_TREND',
+        marketType: config.marketType,
+        intervalCode: interval.toUpperCase(),
+        categoriesByCode: poolSnapshot.categoriesByCode,
+        rows: batch.map((row) => ({
+          stockCode: row.stockCode,
+          stockName: row.stockName,
+          barTime: row.checkTime,
+          price: row.currentPrice > 0 ? row.currentPrice : null,
+          sourceProvider: (dataContext?.sourceByStock[row.stockCode] ?? []).join('+') || 'UNKNOWN',
+          indicators: {
+            macdGoldenCross: row.macdGoldenCross,
+            macdDiff: row.macdDiff,
+            macdDea: row.macdDea,
+            aboveMA: row.aboveMA,
+            maValue: row.maValue,
+            aboveBollMid: row.aboveBollMid,
+            bollMid: row.bollMid,
+            dailyChipConcentration: row.dailyChipConcentration,
+            dailyChipConcentrationIncreasing: row.dailyChipConcentrationIncreasing,
+            dailyChipConcentrationTrend: row.dailyChipConcentrationTrend,
+          },
+          signal: row.isMainTrend ? 'MAIN_TREND' : null,
+          sourceStatus: row.analysisStatus === 'FAILED' ? 'ANALYSIS_FAILED' : row.analysisStatus === 'PARTIAL' ? 'ANALYSIS_PARTIAL' : 'SUCCESS',
+          resultData: { isMainTrend: row.isMainTrend, configName: row.configName, ...(row.analysisError ? { analysisError: row.analysisError } : {}) },
+        })),
+      });
+    }));
     
     console.log(`\n${marketName}检测完成，共发现 ${mainTrendList.length} 只主涨段股票`);
     
@@ -412,15 +493,50 @@ export const fetchAMainTrend = async (params: IFetchMainTrendParams = {}): Promi
     if (sendEmail && mainTrendList.length > 0) {
       try {
         await sendMainTrendEmailNotification(mainTrendList, currentDate, config);
+        emailSent = true;
       } catch (emailError) {
         console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] 邮件发送失败:`, emailError);
       }
     }
     
     console.log(`========================================\n`);
+    const sourceSummary = Object.values(dataContext?.sourceByStock ?? {}).flat().reduce((summary, source) => {
+      summary[source] = (summary[source] ?? 0) + 1;
+      return summary;
+    }, {} as Record<string, number>);
+    const unprocessedCount = Math.max(0, stocks.length - analyzedCount - failedCount);
+    const failureCount = failedCount + partialCount + unprocessedCount;
+    if (unprocessedCount) analysisErrors.push(`Processing stopped before ${unprocessedCount} stocks were analyzed.`);
+    await finishTaskExecution({
+      executionId,
+      status: failureCount === 0 ? 'SUCCESS' : analyzedCount > 0 ? 'PARTIAL' : 'FAILED',
+      successCount: Math.max(0, analyzedCount - partialCount),
+      failureCount,
+      resultCount: signalCount,
+      sourceSummary,
+      errorSummary: analysisErrors.length ? [...new Set(analysisErrors)].slice(0, 10).join('\n').slice(0, 4000) : null,
+      emailSent,
+      persistenceErrors: dataContext.persistenceErrors,
+    });
     
     return mainTrendList;
   } catch (error) {
+    if (!executionStartAttempted) {
+      const failedExecutionId = await startTaskExecution({
+        taskId,
+        taskType: 'MAIN_TREND',
+        marketType: config.marketType,
+        intervalCode: interval.toUpperCase(),
+        triggerType: params.triggerType,
+      });
+      await finishTaskExecution({
+        executionId: failedExecutionId,
+        status: 'FAILED',
+        failureCount: 1,
+        errorSummary: error instanceof Error ? error.message : String(error),
+      });
+    }
+    await finishTaskExecution({ executionId, status: 'FAILED', successCount: analyzedCount, failureCount: 1, resultCount: 0, errorSummary: error instanceof Error ? error.message : String(error), emailSent });
     const marketName = config ? getMarketName(config.marketType) : '股票';
     console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] ${marketName}主涨段检测失败:`, error);
     throw error;

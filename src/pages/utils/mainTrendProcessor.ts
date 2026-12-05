@@ -19,6 +19,7 @@ import { EStockType } from '../interface';
 import { fetchFutuKlines, futuFallbackEnabled } from '@/services/futuQuoteService';
 import { withEastmoneyBrowser } from '@/services/eastmoneyBrowser';
 import { getEastmoneyStockBatchSize, refreshEastmoneySettings } from '@/services/eastmoneyConfig';
+import { intervalForKlt, persistFetchedKlines } from '@/services/taskDataStore';
 
 /**
  * 主涨段检测结果
@@ -56,6 +57,8 @@ export interface IMainTrendResult {
   
   // 配置信息
   configName: string;
+  analysisStatus?: 'FAILED' | 'PARTIAL';
+  analysisError?: string;
 }
 
 const EASTMONEY_CIRCUIT_BREAK_ERROR = 'EASTMONEY_CIRCUIT_BREAK';
@@ -288,12 +291,20 @@ async function fetchStockData(
   lmt: number,
   fqt: number = 1
 ) {
+  const persistSource = async (data: { market?: number; code?: string; name?: string; klines?: string[] }, source: 'eastmoney' | 'futu') => {
+    await persistFetchedKlines([{
+      requestedStock: secid,
+      source,
+      response: { data: { data } },
+    }], { interval: intervalForKlt(klt) });
+    return data;
+  };
   const fallback = async () => {
     const days = klt === 103 ? lmt * 40 : klt === 102 ? lmt * 10 : klt === 101 ? lmt * 3 : Math.ceil(lmt / ({ 5: 48, 15: 16, 30: 8, 60: 4 }[klt] || 4)) * 3 + 20;
     try {
       const data = await fetchFutuKlines(secid, klt, { start: dayjs().subtract(days, 'day').format('YYYY-MM-DD'), end: dayjs().format('YYYY-MM-DD'), limit: lmt, adjustment: fqt });
       console.log(`[main-trend] 富途兜底成功 secid=${secid} klt=${klt} bars=${data.klines.length}`);
-      return data;
+      return await persistSource(data, 'futu');
     } catch (error) {
       console.error(`[main-trend] 富途兜底失败 secid=${secid} klt=${klt}:`, error instanceof Error ? error.message : String(error));
       throw new Error(EASTMONEY_CIRCUIT_BREAK_ERROR);
@@ -322,7 +333,7 @@ async function fetchStockData(
         const response = await requestEastmoneyKline(url);
         resetEastmoneyCircuit();
         if (!response?.data?.data?.klines?.length) throw new Error('东方财富返回空 K 线');
-        return response.data.data;
+        return await persistSource(response.data.data, 'eastmoney');
       } catch (error) {
         lastError = error;
         if (attempt === 0 && isEastmoneyCircuitBreakError(error)) {
@@ -338,7 +349,7 @@ async function fetchStockData(
             resetEastmoneyCircuit();
             const data = (browserResponse.data as { data?: { klines?: string[] } } | null)?.data;
             if (!data?.klines?.length) throw new Error('东方财富返回空 K 线');
-            return data;
+            return await persistSource(data, 'eastmoney');
           } catch (browserError) {
             if (browserError instanceof Error && browserError.message === 'EASTMONEY_BROWSER_QUEUE_TIMEOUT') throw browserError;
             lastError = browserError;
@@ -360,7 +371,7 @@ async function fetchStockData(
       openEastmoneyCircuit();
       throw new Error(EASTMONEY_CIRCUIT_BREAK_ERROR);
     }
-    return null;
+    throw new Error(`MAIN_TREND_FETCH_FAILED: ${getEastmoneyErrorSummary(error)}`);
   }
 }
 
@@ -376,9 +387,7 @@ async function checkMacdGoldenCross(secid: string, klt: number, lmt: number, fqt
   try {
     const sourceData = await fetchStockData(secid, klt, lmt, fqt);
     
-    if (!sourceData || !sourceData.klines) {
-      return { isGoldenCross: false, diff: '--', dea: '--' };
-    }
+    if (!sourceData || !Array.isArray(sourceData.klines) || sourceData.klines.length < 2) throw new Error('K线不足以计算MACD');
     
     // 格式化数据
     const formattedData = formatKlinesData(sourceData);
@@ -387,9 +396,7 @@ async function checkMacdGoldenCross(secid: string, klt: number, lmt: number, fqt
     // 计算MACD
     const macdData = GetConvert('MACD', klinesData) as Array<[string, number | string, number | string, number | string]>;
     
-    if (!macdData || macdData.length === 0) {
-      return { isGoldenCross: false, diff: '--', dea: '--' };
-    }
+    if (!macdData || macdData.length < 2) throw new Error('MACD数据不足');
     
     // 获取最新一条数据（数组最后一个元素）
     const latestMacd = macdData[macdData.length - 1];
@@ -398,6 +405,7 @@ async function checkMacdGoldenCross(secid: string, klt: number, lmt: number, fqt
     const dea = Number(latestMacd[2]);  // DEA值
     const latestMdata = Number(latestMacd[3]);  // Modal值
     const latestSecondMdata = Number(latestSecondMacd[3]);  // Modal值
+    if (![diff, dea, latestMdata, latestSecondMdata].every(Number.isFinite)) throw new Error('MACD包含无效数值');
     
     // 金叉：DIFF > DEA
     const isLineGoldenCross = diff > dea;
@@ -411,7 +419,7 @@ async function checkMacdGoldenCross(secid: string, klt: number, lmt: number, fqt
     if (isEastmoneyCircuitBreakError(error)) {
       throw new Error(EASTMONEY_CIRCUIT_BREAK_ERROR);
     }
-    return { isGoldenCross: false, diff: '--', dea: '--' };
+    throw new Error(`MACD检查失败: ${getEastmoneyErrorSummary(error)}`);
   }
 }
 
@@ -428,9 +436,7 @@ async function checkMA(secid: string, klt: number, period: number, lmt: number, 
   try {
     const sourceData = await fetchStockData(secid, klt, lmt, fqt);
     
-    if (!sourceData || !sourceData.klines) {
-      return { isAbove: false, currentPrice: 0, maValue: '--', stockName: '' };
-    }
+    if (!sourceData || !Array.isArray(sourceData.klines) || !sourceData.klines.length) throw new Error('K线数据缺失，无法计算MA');
     
     // 提取股票真实名称
     const stockName = sourceData.name || '';
@@ -442,9 +448,7 @@ async function checkMA(secid: string, klt: number, period: number, lmt: number, 
     // 计算MA
     const maData = GetConvert('MA', klinesData) as Array<[string, number | string, number | string, number | string, number | string, number | string, number | string]>;
     
-    if (!maData || maData.length === 0) {
-      return { isAbove: false, currentPrice: 0, maValue: '--', stockName };
-    }
+    if (!maData || maData.length === 0) throw new Error('MA数据缺失');
     
     // 获取最新一条数据
     const latestMa = maData[maData.length - 1];
@@ -454,6 +458,7 @@ async function checkMA(secid: string, klt: number, period: number, lmt: number, 
     // 获取当前价格（从最新的K线数据）
     const latestKline = klinesData[klinesData.length - 1] as Record<string, unknown>;
     const currentPrice = Number(latestKline.close);
+    if (!Number.isFinite(maValue) || !Number.isFinite(currentPrice)) throw new Error('MA包含无效数值');
     
     // 判断：当前价格 > MA
     const isAbove = currentPrice > maValue;
@@ -464,7 +469,7 @@ async function checkMA(secid: string, klt: number, period: number, lmt: number, 
     if (isEastmoneyCircuitBreakError(error)) {
       throw new Error(EASTMONEY_CIRCUIT_BREAK_ERROR);
     }
-    return { isAbove: false, currentPrice: 0, maValue: '--', stockName: '' };
+    throw new Error(`MA检查失败: ${getEastmoneyErrorSummary(error)}`);
   }
 }
 
@@ -480,9 +485,7 @@ async function checkBoll(secid: string, klt: number, lmt: number, fqt: number) {
   try {
     const sourceData = await fetchStockData(secid, klt, lmt, fqt);
     
-    if (!sourceData || !sourceData.klines) {
-      return { isAbove: false, current: 0, mid: '--' };
-    }
+    if (!sourceData || !Array.isArray(sourceData.klines) || sourceData.klines.length < 10) throw new Error('K线不足以计算BOLL');
     
     // 格式化数据
     const formattedData = formatKlinesData(sourceData);
@@ -491,9 +494,7 @@ async function checkBoll(secid: string, klt: number, lmt: number, fqt: number) {
     // 计算BOLL
     const bollData = GetConvert('BOLL', klinesData) as Array<[string, number | string, number | string, number | string]>;
     
-    if (!bollData || bollData.length === 0) {
-      return { isAbove: false, current: 0, mid: '--' };
-    }
+    if (!bollData || bollData.length < 10) throw new Error('BOLL数据不足');
     
     // 获取最新三条条数据
     const latestBoll = bollData[bollData.length - 1];
@@ -535,6 +536,7 @@ async function checkBoll(secid: string, klt: number, lmt: number, fqt: number) {
     const fifthPrice = Number(fifthToLatestKline.close);
     const sixthPrice = Number(sixthToLatestKline.close);
     const tenthPrice = Number(tenthToLatestKline.close);
+    if (![bollMid, secondToLastBollMid, thirdToLastbollMid, fouthToLastbollMid, fifthToLastbollMid, sixthToLastbollMid, tehthToLastbollMid, currentPrice, secondPrice, thirdPrice, fouthPrice, fifthPrice, sixthPrice, tenthPrice].every(Number.isFinite)) throw new Error('BOLL包含无效数值');
     
     // 判断：当前价格 > BOLL中轨
     const isAbove = currentPrice >= bollMid 
@@ -551,7 +553,7 @@ async function checkBoll(secid: string, klt: number, lmt: number, fqt: number) {
     if (isEastmoneyCircuitBreakError(error)) {
       throw new Error(EASTMONEY_CIRCUIT_BREAK_ERROR);
     }
-    return { isAbove: false, current: 0, mid: '--' };
+    throw new Error(`BOLL检查失败: ${getEastmoneyErrorSummary(error)}`);
   }
 }
 
@@ -559,13 +561,7 @@ async function checkDailyChipConcentration(secid: string, lmt: number = 320, fqt
   try {
     const sourceData = await fetchStockData(secid, 101, lmt, fqt);
 
-    if (!sourceData || !sourceData.klines) {
-      return {
-        isIncreasing: false,
-        latestConcentration: '--' as number | string,
-        concentrationTrend: [] as number[],
-      };
-    }
+    if (!sourceData || !Array.isArray(sourceData.klines) || !sourceData.klines.length) throw new Error('日线数据缺失，无法计算筹码集中度');
 
     const formattedData = formatKlinesData(sourceData);
     const { isIncreasing, latestConcentration, concentrationTrend } = calculateChipConcentrationDetails(formattedData);
@@ -580,11 +576,7 @@ async function checkDailyChipConcentration(secid: string, lmt: number = 320, fqt
     if (isEastmoneyCircuitBreakError(error)) {
       throw new Error(EASTMONEY_CIRCUIT_BREAK_ERROR);
     }
-    return {
-      isIncreasing: false,
-      latestConcentration: '--' as number | string,
-      concentrationTrend: [] as number[],
-    };
+    throw new Error(`筹码集中度检查失败: ${getEastmoneyErrorSummary(error)}`);
   }
 }
 
@@ -724,14 +716,19 @@ export async function detectMainTrend(
   result.bollMid = bollResult.mid;
   result.bollCurrent = bollResult.current;
 
-  const chipResult = await checkDailyChipConcentration(
-    secid,
-    finalConfig.ma.klt === 101 ? finalConfig.ma.lmt : 320,
-    finalConfig.ma.fqt
-  );
-  result.dailyChipConcentrationIncreasing = chipResult.isIncreasing;
-  result.dailyChipConcentration = chipResult.latestConcentration;
-  result.dailyChipConcentrationTrend = chipResult.concentrationTrend;
+  try {
+    const chipResult = await checkDailyChipConcentration(
+      secid,
+      finalConfig.ma.klt === 101 ? finalConfig.ma.lmt : 320,
+      finalConfig.ma.fqt
+    );
+    result.dailyChipConcentrationIncreasing = chipResult.isIncreasing;
+    result.dailyChipConcentration = chipResult.latestConcentration;
+    result.dailyChipConcentrationTrend = chipResult.concentrationTrend;
+  } catch (error) {
+    result.analysisStatus = 'PARTIAL';
+    result.analysisError = error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500);
+  }
   
   // console.log(`条件3结果: ${bollResult.isAbove ? '✓ 符合' : '✗ 不符合'} (价格=${bollResult.current}, BOLL中轨=${bollResult.mid})`);
   
@@ -755,7 +752,8 @@ export async function detectMainTrend(
  */
 export async function detectMainTrendBatch(
   stocks: Array<{ code: string; name: string }>,
-  config?: IMainTrendConditionConfig
+  config?: IMainTrendConditionConfig,
+  onAnalyzed?: (results: IMainTrendResult[]) => Promise<void>
 ): Promise<IMainTrendResult[]> {
   resetEastmoneyCircuit();
   await refreshEastmoneySettings();
@@ -784,22 +782,41 @@ export async function detectMainTrendBatch(
     
     console.log(`\n处理批次 ${Math.floor(i / batchSize) + 1}/${Math.ceil(stocks.length / batchSize)}...`);
     
-    let batchResults: IMainTrendResult[];
-    try {
-      batchResults = await Promise.all(
-        batch.map(stock =>
-          detectMainTrend(stock.code, stock.name, finalConfig)
-        )
-      );
-    } catch (error) {
-      if (isEastmoneyCircuitBreakError(error)) {
-        openEastmoneyCircuit();
-        console.warn(futuFallbackEnabled() ? '行情请求及富途兜底失败，停止后续主涨段检测' : '东方财富返回 socket hang up/ECONNRESET，已触发熔断并停止后续请求');
-        break;
+    const batchResults: IMainTrendResult[] = await Promise.all(batch.map(async (stock) => {
+      try {
+        return await detectMainTrend(stock.code, stock.name, finalConfig);
+      } catch (error) {
+        if (isEastmoneyCircuitBreakError(error)) openEastmoneyCircuit();
+        const reason = error instanceof Error ? error.message : String(error);
+        console.error(`[main-trend] ${stock.code} analysis failed: ${reason}`);
+        return {
+          stockCode: stock.code,
+          stockName: stock.name,
+          currentPrice: 0,
+          checkTime: dayjs().format('YYYY-MM-DD HH:mm:ss'),
+          macdGoldenCross: false,
+          macdDiff: '--',
+          macdDea: '--',
+          macdDescription: finalConfig.macd.description,
+          aboveMA: false,
+          maValue: '--',
+          maDescription: finalConfig.ma.description,
+          aboveBollMid: false,
+          bollMid: '--',
+          bollCurrent: '--',
+          bollDescription: finalConfig.boll.description,
+          dailyChipConcentration: '--',
+          dailyChipConcentrationIncreasing: false,
+          dailyChipConcentrationTrend: [],
+          isMainTrend: false,
+          configName: finalConfig.name,
+          analysisStatus: 'FAILED',
+          analysisError: reason.slice(0, 500),
+        };
       }
-      throw error;
-    }
+    }));
     
+    await onAnalyzed?.(batchResults);
     // 只保留符合主涨段条件的股票
     const mainTrendStocks = batchResults.filter(r => r.isMainTrend);
     results.push(...mainTrendStocks);

@@ -17,6 +17,7 @@ export const MarketType: Record<number, string> = {
   1: "sh",
   105: "us/", // 美股
   106: "us/", // 美股
+  107: "us/", // 美股
   116: "hk/", // 港股
 };
 
@@ -51,6 +52,7 @@ export interface IFetchUSRSIParams {
   isBacktesting?: boolean;
   reqType?: EReqType;
   onRequestStats?: (stats: IRequestStats) => void;
+  triggerType?: 'scheduled' | 'manual' | 'api';
 }
 
 export interface IStockData {

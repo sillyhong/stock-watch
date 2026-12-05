@@ -18,7 +18,7 @@ const sectors: Record<'A' | 'HK' | 'US', Record<string, string>> = {
 };
 const sectorIds = (market: 'A' | 'HK' | 'US') => Object.keys(sectors[market]).map((name) => `sector:${market}/${name.toLowerCase()}`);
 
-export type StockPoolSource = { id: string; fileName: string; exportName: string; label: string; market: 'A' | 'HK' | 'US'; count: number; codes?: string[]; boardCode?: string; boardName?: string; scope?: 'partial' | 'file' | 'candidate' | 'unverified'; origin?: string; classifiedAt?: string; warning?: string };
+export type StockPoolSource = { id: string; fileName: string; exportName: string; label: string; market: 'A' | 'HK' | 'US'; count: number; codes?: string[]; boardCode?: string; boardName?: string; scope?: 'partial' | 'file' | 'snapshot' | 'candidate' | 'unverified'; origin?: string; classifiedAt?: string; warning?: string };
 export type TaskPool = { taskId: string; market: 'A' | 'HK' | 'US'; sources: string[]; version: number };
 type PoolRow = { task_id: string; market: string | null; sources: string; version: number };
 type SectorSource = StockPoolSource & { legacySource?: string; codes: string[] };
@@ -75,7 +75,7 @@ function marketForCodes(codes: string[]): StockPoolSource['market'] | null {
   if (!codes.length) return null;
   if (codes.every((code) => /^(0|1)\.\d{6}$/.test(code))) return 'A';
   if (codes.every((code) => /^116\.\d{5}$/.test(code))) return 'HK';
-  if (codes.every((code) => /^(105|106)\.[A-Za-z0-9.-]+$/.test(code))) return 'US';
+  if (codes.every((code) => /^(105|106|107)\.[A-Za-z0-9.-]+$/.test(code))) return 'US';
   return null;
 }
 
@@ -133,9 +133,9 @@ async function readSectorSources(): Promise<SectorSource[]> {
       const codes = (await readArrays(file)).get('stocks');
       if (!codes || marketForCodes(codes) !== market) throw new Error(`股票分类无效: ${id}`);
       const meta = await readStringExports(file);
-      const boardCode = /^BK\d{4}$/.test(meta.boardCode ?? '') ? meta.boardCode : undefined;
+      const boardCode = (market === 'A' ? /^BK\d{4}$/ : /^MK\d{4}$/).test(meta.boardCode ?? '') ? meta.boardCode : undefined;
       const boardName = boardCode && meta.boardName ? meta.boardName : undefined;
-      const scope = boardCode ? 'partial' : 'unverified';
+      const scope = boardCode ? meta.boardScope === 'file' ? 'snapshot' : 'partial' : 'unverified';
       result.push({ id, fileName: `${market}/${entry.name}`, exportName: 'stocks', label: boardCode ? `${boardName ?? '板块名称待核实'} · ${boardCode}` : `行业待核实 · ${meta.label || entry.name}`, market, count: codes.length, boardCode, boardName, scope, origin: meta.legacySource, classifiedAt: meta.classificationAsOf, warning: meta.warning, legacySource: meta.legacySource, codes });
     }
   }
@@ -195,7 +195,7 @@ export async function listStockNames(): Promise<Record<string, string>> {
   for (const file of [...files.filter((name) => name.endsWith('.ts')).map((name) => path.join(SOURCE_DIRECTORY, name)), WATCHLIST_FILE]) {
     const text = await fs.readFile(file, 'utf8');
     for (const line of text.split('\n')) {
-      const match = /^\s*['"]((?:0|1|105|106|116)\.[\w.-]+)['"]\s*,?\s*\/\/\s*([^/\r\n]+)/.exec(line);
+      const match = /^\s*['"]((?:0|1|105|106|107|116)\.[\w.-]+)['"]\s*,?\s*\/\/\s*([^/\r\n]+)/.exec(line);
       if (match && !names[match[1]]) names[match[1]] = match[2].trim();
     }
   }
@@ -304,6 +304,40 @@ export async function getTaskStocks(taskId: string, options: { allowEmpty?: bool
   const stocks = [...new Set(lists.flat())];
   if (!stocks.length) throw new Error(`任务 ${taskId} 的股票池为空`);
   return stocks;
+}
+
+export async function getTaskStockSnapshot(taskId: string): Promise<{
+  taskId: string;
+  market: 'A' | 'HK' | 'US';
+  sources: string[];
+  version: number;
+  stocks: string[];
+  categoriesByCode: Record<string, string[]>;
+}> {
+  const task = taskDefinition(taskId);
+  const pool = await getTaskPool(taskId);
+  const categoriesByCode: Record<string, string[]> = {};
+  const sourceStocks = await Promise.all(pool.sources.map(async (source) => ({
+    source,
+    codes: await loadSource(source, task.market),
+  })));
+
+  for (const { source, codes } of sourceStocks) {
+    for (const code of codes) {
+      categoriesByCode[code] = [...(categoriesByCode[code] ?? []), source];
+    }
+  }
+
+  const stocks = Object.keys(categoriesByCode);
+  if (!stocks.length) throw new Error(`任务 ${taskId} 的股票池为空`);
+  return {
+    taskId,
+    market: task.market as 'A' | 'HK' | 'US',
+    sources: pool.sources,
+    version: pool.version,
+    stocks,
+    categoriesByCode,
+  };
 }
 
 export async function updateTaskPool(taskId: string, sources: string[], version: number): Promise<TaskPool> {

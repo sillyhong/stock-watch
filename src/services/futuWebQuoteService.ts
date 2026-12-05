@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { createHash, createHmac } from 'crypto';
 import { lookupFutuMapping, saveFutuMappingForSources } from './futuMappingStore';
+import { shouldRequestUSAllSessions } from './usMarketSchedule';
 
 export type StockInfo = { name: string; stockCode: string; stockId: string | number; marketType: string | number; marketLabel: string; marketCode?: string | number; instrumentType?: string | number; subInstrumentType?: string | number };
 type SearchItem = { stockSymbol?: unknown; stockName?: unknown; stockId?: unknown; market?: unknown; marketType?: unknown };
@@ -67,7 +68,7 @@ function isValidStockInfo(info: StockInfo | undefined, code: string, marketLabel
 }
 
 function getStockRoute(secid: string): { market: number; code: string; exchange: string } {
-  const match = /^(0|1|105|106|116)\.([A-Za-z0-9.-]+)$/.exec(secid);
+  const match = /^(0|1|105|106|107|116)\.([A-Za-z0-9.-]+)$/.exec(secid);
   if (!match) throw new Error(`不支持的东方财富股票代码: ${secid}`);
   const market = Number(match[1]);
   const code = match[2];
@@ -169,7 +170,7 @@ export function resolveFutuStockInfo(secid: string): Promise<StockInfo> {
 }
 
 function formatTime(seconds: number, market: number, klt: number): string {
-  const zone = market === 105 || market === 106 ? 'America/New_York' : 'Asia/Shanghai';
+  const zone = market === 105 || market === 106 || market === 107 ? 'America/New_York' : 'Asia/Shanghai';
   let formatter = timeFormatters.get(zone);
   if (!formatter) {
     formatter = new Intl.DateTimeFormat('en-GB', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -197,6 +198,7 @@ export async function fetchFutuWebKlines(secid: string, klt: number, options: Fu
   const info = await getStockInfo(secid);
   const params: Record<string, string> = { stockId: String(info.stockId), marketType: String(info.marketType), type };
   for (const key of ['marketCode', 'instrumentType', 'subInstrumentType'] as const) if (info[key] !== undefined) params[key] = String(info[key]);
+  if (shouldRequestUSAllSessions(market, klt)) params.session = 'ALL';
   params._ = String(Date.now());
   let payload: { code?: number; message?: string; data?: { list?: WebBar[] } };
   try {

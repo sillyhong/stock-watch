@@ -35,8 +35,10 @@ async function run() {
   process.chdir(temp);
   const aDir = path.join(temp, 'src/pages/data/astock');
   const hkDir = path.join(temp, 'src/pages/data/stock-pools/HK');
+  const usDir = path.join(temp, 'src/pages/data/stock-pools/US');
   fs.mkdirSync(aDir, { recursive: true });
   fs.mkdirSync(hkDir, { recursive: true });
+  fs.mkdirSync(usDir, { recursive: true });
   const aFile = path.join(aDir, 'cpo.ts');
   fs.writeFileSync(aFile, 'export const stocks = ["1.600118", "0.301606"];\n');
   fs.writeFileSync(path.join(hkDir, 'cpo.ts'), 'export const stocks = ["116.00700"];\n');
@@ -44,7 +46,7 @@ async function run() {
   const store = compile('src/services/futuMappingStore.ts', { './futuStockPoolLocator': locator });
   const oldInfo = { stockCode: '600118', stockId: '43426415929974', name: '中国卫星', marketLabel: 'SH', marketType: 4 };
   await store.writeFutuMapping({ version: 1, fileName: 'cpo', updatedAt: '2020-01-01T00:00:00Z', stocks: { '1.600118': oldInfo }, failures: [] }, () => true);
-  const web = compile('src/services/futuWebQuoteService.ts', { './futuMappingStore': store });
+  const web = compile('src/services/futuWebQuoteService.ts', { './futuMappingStore': store, './usMarketSchedule': { shouldRequestUSAllSessions: () => false } });
   const job = compile('src/services/futuMappingService.ts', { './futuMappingStore': store, './futuWebQuoteService': web, './futuStockPoolLocator': locator });
   const partial = await job.getFutuMappingStatus('cpo');
   assert.equal(partial.status, 'partial');
@@ -71,6 +73,12 @@ async function run() {
   await store.saveFutuMappingForSources('116.00700', hkInfo);
   assert.equal((await store.readFutuMapping('cpo', 'HK')).stocks['116.00700'].stockId, hkInfo.stockId);
   assert.equal((await store.readFutuMapping('cpo', 'astock')).stocks['116.00700'], undefined, 'same-named boards must stay market-scoped');
+  fs.writeFileSync(path.join(usDir, 'american.ts'), 'export const stocks = ["107.TEST"];\n');
+  locator.invalidateFutuStockPoolIndex();
+  const usInfo = { stockCode: 'TEST', stockId: '1234567', name: '美股', marketLabel: 'US', marketType: 2 };
+  await store.saveFutuMappingForSources('107.TEST', usInfo);
+  assert.equal((await store.readFutuMapping('american', 'US')).stocks['107.TEST'].stockId, usInfo.stockId);
+  assert.equal((await store.lookupFutuMapping('107.TEST')).stockId, usInfo.stockId);
   await store.recordFutuMappingFailureForSources('116.00700', 'temporary failure');
   assert.deepEqual((await store.readFutuMapping('cpo', 'HK')).failures, [], 'a failure must not replace an existing valid ID');
   await assert.rejects(store.upsertFutuMapping('cpo', 'HK', '116.00700', { ...hkInfo, stockId: '999999' }), /不同的富途 ID/);

@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { loadFallbackBoards } from '@/services/eastmoneyBoardFallback';
 import { readBoardCache, writeBoardCache, type BoardCache } from '@/services/eastmoneyBoardCache';
+import { marketBoards } from '@/config/eastmoneyMarketBoards';
 
 type Board = { code: string; name: string; categories: string[]; industryLevels: number[] };
 type BoardItem = { f12?: unknown; f14?: unknown };
@@ -85,14 +86,24 @@ function refreshBoards(): Promise<BoardCache> {
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'GET') { res.setHeader('Allow', 'GET'); return res.status(405).json({ success: false, error: 'Method not allowed' }); }
+  const market = req.query.market === undefined ? 'A' : req.query.market;
+  if (market !== 'A' && market !== 'HK' && market !== 'US') return res.status(400).json({ success: false, error: '无效的市场' });
+  if (market !== 'A') {
+    const boards = marketBoards[market].map((board) => ({ ...board, categories: [board.category], industryLevels: [] }));
+    return res.status(200).json({ success: true, market, count: boards.length, boards, source: 'eastmoney-quote-center', stale: false });
+  }
+  const forceRefresh = req.query.refresh === 'true';
   if (!cache && !cacheReadCompleted) {
     if (!cacheRead) cacheRead = readBoardCache().finally(() => { cacheReadCompleted = true; cacheRead = undefined; });
     const restored = await cacheRead;
     if (!cache && restored) cache = restored;
   }
-  const stale = Boolean(cache && Date.now() - cache.fetchedAt >= CACHE_MS);
+  let stale = Boolean(cache && Date.now() - cache.fetchedAt >= CACHE_MS);
   try {
-    if (!cache) cache = await refreshBoards();
+    if (forceRefresh || !cache) {
+      cache = await refreshBoards();
+      stale = Date.now() - cache.fetchedAt >= CACHE_MS;
+    }
     else if (stale) void refreshBoards().catch(() => undefined);
     return res.status(200).json({ success: true, count: cache.boards.length, boards: cache.boards, fetchedAt: new Date(cache.fetchedAt).toISOString(), source: cache.source, conceptDate: cache.conceptDate ?? null, stale });
   } catch (error) {

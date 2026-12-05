@@ -196,7 +196,7 @@ async function readStockDataFromFile(filePath: string, marketName: string): Prom
  * @param markets 要获取的市场列表
  * @returns 去重后的股票代码数组
  */
-async function getMarketStocks(markets: EMarketType[] = [EMarketType.ALL]): Promise<string[]> {
+async function getMarketStocks(markets: EMarketType[] = [EMarketType.ALL]): Promise<{ stocks: string[]; categoriesByCode: Record<string, string[]> }> {
   const dataDir = path.join(process.cwd(), 'src/pages/data/astock');
   const monitoredStocks = new Set(await getTaskStocks('day-rsi-watch-a', { allowEmpty: true }));
   
@@ -209,6 +209,7 @@ async function getMarketStocks(markets: EMarketType[] = [EMarketType.ALL]): Prom
 
   const stockCollections: { [key: string]: string[] } = {};
   const allStocks: string[] = [];
+  const categoriesByCode: Record<string, string[]> = {};
 
   // 并行读取所有目标市场的数据
   for (const market of targetMarkets) {
@@ -221,6 +222,9 @@ async function getMarketStocks(markets: EMarketType[] = [EMarketType.ALL]): Prom
       
       stockCollections[config.name] = prefixedStocks;
       allStocks.push(...prefixedStocks);
+      for (const stockCode of prefixedStocks) {
+        categoriesByCode[stockCode] = [...new Set([...(categoriesByCode[stockCode] ?? []), config.name])];
+      }
       
     } catch (error) {
       console.error(`❌ [${config.name}] 获取股票数据失败:`, error);
@@ -239,7 +243,7 @@ async function getMarketStocks(markets: EMarketType[] = [EMarketType.ALL]): Prom
   console.log(`   总计: ${allStocks.length}只`);
   console.log(`   去重后: ${uniqueStocks.length}只`);
 
-  return uniqueStocks;
+  return { stocks: uniqueStocks, categoriesByCode };
 }
 
 
@@ -249,7 +253,8 @@ async function getMarketStocks(markets: EMarketType[] = [EMarketType.ALL]): Prom
  */
 async function processStocksBatchWithFaultTolerance(
   stockLists: string[],
-  params: IProcessParams
+  params: IProcessParams,
+  categoriesByCode: Record<string, string[]>,
 ): Promise<{ buyList: string[], sellList: string[], stats: { success: number, failed: number, bailedOut: boolean } }> {
   const { faultTolerance } = params;
   const batchSize = 20; // 每批处理20只股票
@@ -285,7 +290,13 @@ async function processStocksBatchWithFaultTolerance(
         batchDelayRange: {
           min: 2000,
           max: 3000,
-        }
+        },
+        taskContext: {
+          taskId: params.isBacktesting ? 'backtrend-a-all' : 'day-rsi-watch-a-all',
+          market: 'A',
+          sources: [...new Set(Object.values(categoriesByCode).flat())],
+          categoriesByCode,
+        },
       });
 
       // 📊 **直接收集格式化数据**: 
@@ -399,7 +410,8 @@ async function processAllMarketDayRSI(params: IProcessParams = {
     });
 
     // 1. 获取指定市场股票列表
-    const allStocks = await getMarketStocks(params.markets);
+    const marketStocks = await getMarketStocks(params.markets);
+    const allStocks = marketStocks.stocks;
     
     if (allStocks.length === 0) {
       throw new Error('未找到任何股票数据，请检查市场配置或数据文件');
@@ -408,7 +420,7 @@ async function processAllMarketDayRSI(params: IProcessParams = {
     console.log(`📈 准备分析 ${allStocks.length} 只股票的日RSI数据...`);
 
     // 2. 带故障容忍的分批处理
-    const { buyList, sellList, stats } = await processStocksBatchWithFaultTolerance(allStocks, params);
+    const { buyList, sellList, stats } = await processStocksBatchWithFaultTolerance(allStocks, params, marketStocks.categoriesByCode);
 
     const endTime = dayjs();
     const duration = endTime.diff(startTime, 'minute', true);

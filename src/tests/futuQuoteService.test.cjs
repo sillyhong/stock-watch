@@ -12,6 +12,7 @@ loaded.paths = Module._nodeModulePaths(path.dirname(file));
 const originalLoad = Module._load;
 Module._load = function(request, parent, isMain) {
   if (request === './futuWebQuoteService') return { fetchFutuWebKlines: async () => ({ source: 'web' }) };
+  if (request === './usMarketSchedule') return { shouldRequestUSAllSessions: () => false };
   return originalLoad.call(this, request, parent, isMain);
 };
 try { loaded._compile(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText, file); }
@@ -38,6 +39,7 @@ async function run() {
   assert.equal(eastmoneyToFutuSymbol('0.830001'), 'BJ.830001');
   assert.equal(eastmoneyToFutuSymbol('116.00700'), 'HK.00700');
   assert.equal(eastmoneyToFutuSymbol('105.AAPL'), 'US.AAPL');
+  assert.equal(eastmoneyToFutuSymbol('107.TEST'), 'US.TEST');
   assert.throws(() => eastmoneyToFutuSymbol('0.not-a-code'));
   process.env.FUTU_ACCESS_TOKEN = 'test-token';
   delete process.env.FUTU_CLIENT_ID;

@@ -15,13 +15,14 @@ fs.writeFileSync(path.join(directory, 'beijiaosuo.json'), JSON.stringify([{ f12:
 let selected = ['1.600000', '0.872392'];
 let failDatabase = false;
 const processed = [];
+const taskContexts = [];
 const file = path.join(root, 'src/pages/api/day-rsi-watch/a-all.api.ts');
 const loaded = new Module(file, module);
 loaded.filename = file;
 loaded.paths = Module._nodeModulePaths(path.dirname(file));
 const originalLoad = Module._load;
 Module._load = function(request, parent, isMain) {
-  if (request === '../../utils/fetchRSIAndSendEmail') return { fetchRSIDataWithDetails: async ({ stockLists }) => { processed.push(...stockLists); return { buyList: [], sellList: [] }; } };
+  if (request === '../../utils/fetchRSIAndSendEmail') return { fetchRSIDataWithDetails: async ({ stockLists, taskContext }) => { processed.push(...stockLists); taskContexts.push(taskContext); return { buyList: [], sellList: [] }; } };
   if (request === '../../interface') return { EStockType: { A: 'A' }, EKLT: { DAY: 101 } };
   if (request === '../../utils/config') return { EReqType: { EASY_MONEY: 'EASY_MONEY' } };
   if (request === '../../utils/emailNotifier') return { sendRSIEmailNotification: async () => {} };
@@ -38,7 +39,12 @@ async function run() {
   await loaded.exports.default({ method: 'GET', query: { sendEmail: 'false' } }, res);
   assert.equal(res.statusCode, 200);
   assert.deepEqual(processed.sort(), ['0.000002', '0.920060', '1.600001']);
+  assert.equal(taskContexts[0].taskId, 'day-rsi-watch-a-all');
+  assert.deepEqual(taskContexts[0].categoriesByCode['1.600001'], ['上证']);
+  assert.deepEqual(taskContexts[0].categoriesByCode['0.000002'], ['深证']);
+  assert.deepEqual(taskContexts[0].categoriesByCode['0.920060'], ['北交所']);
   processed.length = 0;
+  taskContexts.length = 0;
   selected = [];
   const empty = response();
   await loaded.exports.default({ method: 'GET', query: { markets: 'beijing', sendEmail: 'false' } }, empty);

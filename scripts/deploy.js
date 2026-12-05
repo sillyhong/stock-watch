@@ -198,6 +198,7 @@ function main() {
         `echo 'Deployment failed; previous release restored where possible' >&2; fi; exit "$status"; }; ` +
       `trap restore EXIT; git pull --ff-only; pulled=1; ` +
       `test "$(git rev-parse HEAD)" = ${quote(commit)} || { echo 'Deployed revision mismatch' >&2; exit 1; }; ` +
+      `NODE_ENV=production pnpm run db:migrate; ` +
       `if [ -d ${qStage}/node_modules ]; then if [ -d node_modules ]; then mv node_modules ${qStage}/previous-modules; had_modules=1; fi; ` +
         `mv ${qStage}/node_modules node_modules; switched_modules=1; fi; ` +
       `if [ -d .next ]; then mv .next ${qStage}/previous-next; had_next=1; fi; ` +

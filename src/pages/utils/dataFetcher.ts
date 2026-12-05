@@ -35,7 +35,6 @@ import {
   BATCH_DELAY_RANGE, 
   createBatches,
   createEastmoneyRequest,
-  createFutuRequest,
   getStockIdentifier,
   getStockName,
   getSimplifiedErrorMessage
@@ -54,6 +53,7 @@ import {
 import { IRequestFailureInfo } from "../interface";
 import { IStockFetchResult, IFutuStockInfo } from "../interface/futu";
 import { fetchFutuKlines, futuFallbackEnabled } from '@/services/futuQuoteService';
+import { intervalForKlt, persistFetchedKlines } from '@/services/taskDataStore';
 
 /**
  * 批量数据获取结果
@@ -63,6 +63,11 @@ export interface IBatchFetchResult {
   requestFailures: IRequestFailureInfo[];
   totalRequestCount: number;
   successfulRequestCount: number;
+}
+
+function normalizeRequestDate(value: string): string {
+  const compactDate = /^(\d{4})(\d{2})(\d{2})$/.exec(value);
+  return compactDate ? `${compactDate[1]}-${compactDate[2]}-${compactDate[3]}` : value;
 }
 
 /**
@@ -111,6 +116,7 @@ export const batchFetchStockData = async ({
       
       try {
         let result;
+        let source: 'eastmoney' | 'futu' = reqType === EReqType.FU_TU ? 'futu' : 'eastmoney';
         if (reqType === EReqType.EASY_MONEY) {
           const userToken = getRandomUserToken();
           try {
@@ -121,11 +127,12 @@ export const batchFetchStockData = async ({
           } catch (eastmoneyError) {
             if (!futuFallbackEnabled()) throw eastmoneyError;
             try {
-              const source = await fetchFutuKlines(stockId as string, klt, {
+              const futuData = await fetchFutuKlines(stockId as string, klt, {
                 start: `${startFormatDay.slice(0, 4)}-${startFormatDay.slice(4, 6)}-${startFormatDay.slice(6, 8)}`,
                 end: endFormatDay || dayjs().format('YYYY-MM-DD'),
               });
-              result = { data: { data: source } };
+              result = { data: { data: futuData } };
+              source = 'futu';
               futuSuccessCount++;
             } catch (fallbackError) {
               futuFailureCount++;
@@ -133,7 +140,12 @@ export const batchFetchStockData = async ({
             }
           }
         } else if (reqType === EReqType.FU_TU) {
-          result = await createFutuRequest(stockId as IFutuStockInfo, klt);
+          const stockInfo = stockId as IFutuStockInfo;
+          const futuData = await fetchFutuKlines(stockInfo.stockCode, klt, {
+            start: normalizeRequestDate(startFormatDay),
+            end: normalizeRequestDate(endFormatDay || dayjs().format('YYYY-MM-DD')),
+          });
+          result = { data: { ...futuData, stockId: stockInfo.stockId } };
         }
         
         if (result) {
@@ -142,6 +154,7 @@ export const batchFetchStockData = async ({
             kind: 'stock-fetch-result',
             requestedStock: stockId,
             response: result,
+            source,
           } satisfies IStockFetchResult;
         }
         return result;
@@ -197,6 +210,8 @@ export const batchFetchStockData = async ({
       });
     }
   }
+
+  await persistFetchedKlines(allResults, { interval: intervalForKlt(klt), marketType: stockType });
 
   if (futuSuccessCount || futuFailureCount) console.log(`[${stockType}][${klt}] 富途兜底: 成功 ${futuSuccessCount}，失败 ${futuFailureCount}`);
   return {

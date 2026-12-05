@@ -39,6 +39,8 @@ export default function PlatformShell({ children }: { children: ReactNode }) {
     ? "BOARDS"
     : routePath === "/stock-pools"
       ? "STOCK_POOLS"
+    : routePath === "/rsi-dashboard"
+      ? "DATA_CENTER"
     : routePath === "/log-analyze"
       ? "LOG_ANALYZE"
       : showReutersPipeline
@@ -53,6 +55,7 @@ export default function PlatformShell({ children }: { children: ReactNode }) {
     { key: "REPORT_ANALYSIS", icon: <FileTextOutlined />, label: "报告分析" },
     { key: "BOARDS", icon: <BarChartOutlined />, label: "板块" },
     { key: "STOCK_POOLS", icon: <DatabaseOutlined />, label: "配置池" },
+    { key: "DATA_CENTER", icon: <BarChartOutlined />, label: "数据中心" },
     { key: "LOG_ANALYZE", icon: <FileSearchOutlined />, label: "日志分析" },
     { type: "divider" },
     {
@@ -74,6 +77,10 @@ export default function PlatformShell({ children }: { children: ReactNode }) {
     }
     if (key === "LOG_ANALYZE") {
       router.push("/log-analyze");
+      return;
+    }
+    if (key === "DATA_CENTER") {
+      router.push("/rsi-dashboard");
       return;
     }
     if (routePath !== "/") router.push("/");

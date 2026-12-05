@@ -6,6 +6,7 @@ import dayjs from 'dayjs';
 import { EKLT } from '@/pages/interface';
 import SchedulerService, { ISchedulerContext } from '@/services/schedulerService';
 import { EJobType, EMarketType } from '@/services/models/SchedulerLog';
+import { isUSMarketTradingDay, US_MARKET_TIMEZONE } from '@/services/usMarketSchedule';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,7 @@ async function executeScheduledUSTask(): Promise<unknown[] | null> {
     jobType: EJobType.DAY_RSI_WATCH,
     marketType: EMarketType.US,
     apiPath: '/api/day-rsi-watch/us',
-    cronExpression: '0 18 * * 1-5',
+    cronExpression: '0 5 * * 1-5',
     isManual: false,
   };
 
@@ -50,7 +51,7 @@ async function executeManualUSTask(triggeredBy?: string): Promise<unknown> {
     jobType: EJobType.DAY_RSI_WATCH,
     marketType: EMarketType.US,
     apiPath: '/api/day-rsi-watch/us',
-    cronExpression: '0 18 * * 1-5',
+    cronExpression: '0 5 * * 1-5',
     isManual: true,
     triggeredBy,
   };
@@ -81,18 +82,19 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       if (isEmpty(USTask)) {
         console.log('📅 创建美股日RSI定时任务...');
         
-        USTask = cron.schedule('0 18 * * 1-5', async () => {
+        USTask = cron.schedule('0 5 * * 1-5', async () => {
+          if (!isUSMarketTradingDay()) return;
           try {
             await executeScheduledUSTask();
           } catch (error) {
             console.error('❌ 美股日RSI定时任务执行失败:', error);
           }
         }, {
-          timezone: "Asia/Shanghai",
+          timezone: US_MARKET_TIMEZONE,
           scheduled: true
         });
 
-        console.log('✅ 美股日RSI定时任务创建成功，将在工作日18:00执行');
+        console.log('✅ 美股日RSI定时任务创建成功，将在美东工作日05:00执行');
       }
       
       // 执行手动任务
@@ -102,13 +104,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
       res.status(200).json({ 
         message: 'Cron job set to check US RSI every workday.',
-        schedule: '工作日 18:00',
+        schedule: '美东工作日 05:00（盘前处理上一交易日）',
         market: '美股',
         data: rsiData,
         monitoring: {
           enabled: true,
           job_name: SchedulerService.generateJobName(EJobType.DAY_RSI_WATCH, EMarketType.US),
-          cron_description: SchedulerService.getCronDescription('0 18 * * 1-5')
+          cron_description: SchedulerService.getCronDescription('0 5 * * 1-5'),
+          timezone: US_MARKET_TIMEZONE,
         }
       });
 

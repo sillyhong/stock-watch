@@ -136,7 +136,7 @@ export default function StockPoolsPage() {
         ]} />
       </div>
       <Drawer title={editing?.title} width="min(560px, 100vw)" open={!!editing} onClose={() => setEditing(null)} extra={<Button type="primary" loading={saving} onClick={() => void save()}>保存配置</Button>}>
-        <p className={styles.subtle}>按东方财富行业和 BK 编码配置；“部分股票”仅包含原有股票，不是板块全部成分股。无法核实的分类保留原数据，不会推测编码。</p>
+        <p className={styles.subtle}>按市场及东方财富 BK / MK 分类配置；“部分股票”仅包含原有股票，“拉取时完整”表示保存时通过上游分页校验，后续成分可能变化。</p>
         {previewError && <Alert type="warning" showIcon message="当前配置无法读取" description={previewError} className={styles.alert} />}
         {stocks && <div className={styles.preview}>当前已保存配置：<strong>{stocks.length}</strong> 只股票</div>}
         <div className={styles.stockPreview}><strong>当前选择的股票（{stockList(selected).length} 只）</strong>{renderStocks(stockList(selected))}</div>
@@ -155,7 +155,7 @@ export default function StockPoolsPage() {
                   const checked = event.target.checked;
                   setSelected((current) => checked ? current.includes(option.id) ? current : [...current, option.id] : current.filter((id) => id !== option.id));
                 }}
-              ><span className={styles.optionContent}><strong>{option.label}</strong><small>{option.missing ? "文件缺失或不属于该市场，请取消选择" : `${option.scope === "partial" ? "部分股票" : option.scope === "file" ? "板块文件（成分未核验）" : option.scope === "candidate" ? "根据文件名匹配，需核实" : "待核实"} · ${option.count} 只 · ${option.fileName}${option.origin ? ` · 原分类 ${option.origin.split("/").pop()}` : ""}${option.classifiedAt ? ` · 归类于 ${option.classifiedAt}` : ""}${option.warning ? ` · ${option.warning}` : ""}`}</small></span></Checkbox>
+              ><span className={styles.optionContent}><strong>{option.label}</strong><small>{option.missing ? "文件缺失或不属于该市场，请取消选择" : `${option.scope === "partial" ? "部分股票" : option.scope === "snapshot" ? "拉取时完整" : option.scope === "file" ? "板块文件（成分未核验）" : option.scope === "candidate" ? "根据文件名匹配，需核实" : "待核实"} · ${option.count} 只 · ${option.fileName}${option.origin ? ` · 原分类 ${option.origin.split("/").pop()}` : ""}${option.classifiedAt ? ` · 归类于 ${option.classifiedAt}` : ""}${option.warning ? ` · ${option.warning}` : ""}`}</small></span></Checkbox>
               {!option.missing && <Button type="text" size="small" className={styles.expandButton} aria-label={`${expandedSources.has(option.id) ? "收起" : "展开"}${option.label}股票明细`} aria-expanded={expandedSources.has(option.id)} icon={expandedSources.has(option.id) ? <DownOutlined /> : <RightOutlined />} onClick={() => setExpandedSources(current => { const next = new Set(current); next.has(option.id) ? next.delete(option.id) : next.add(option.id); return next; })} />}
             </div>
             {expandedSources.has(option.id) && <div className={styles.optionDetails}><span className={styles.subtle}>此分类包含的股票</span>{renderStocks(option.codes ?? [])}</div>}

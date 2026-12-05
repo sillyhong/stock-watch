@@ -10,6 +10,8 @@ const originalFetch = global.fetch;
 let sentMail;
 let callCount = 0;
 let providerResponses;
+let savedTaskExecution;
+let savedExternalRecords = [];
 
 class QuotaExceeded extends Error {}
 const mockQuota = {
@@ -32,6 +34,11 @@ function loadHandler() {
     if (request === '@/services/mailConfiguration') return { getMailAddresses: () => ({ from: 'sender@example.invalid', to: 'recipient@example.invalid' }), sanitizeMailError: () => new Error('邮件发送失败') };
     if (request === '@/services/baogaoDailyQuota') return mockQuota;
     if (request === '@/services/platformConfigService') return { getBaogaoAuthorization: async () => 'Bearer mocked' };
+    if (request === '@/services/taskDataStore') return {
+      startTaskExecution: async () => 1,
+      finishTaskExecution: async (execution) => { savedTaskExecution = execution; },
+      saveExternalDataRecords: async ({ records }) => { savedExternalRecords.push(...records); return records.length; },
+    };
     return originalLoad.call(this, request, parent, isMain);
   };
   try {
@@ -127,6 +134,31 @@ async function run() {
   assert.ok(sentMail.html.includes('暂无国外机构研报'));
   assert.ok(!sentMail.html.includes('>查看</a>'));
   assert.equal(callCount, 2);
+  global.fetch = async (url, options) => {
+    const body = JSON.parse(options.body);
+    assert.equal(body.pageNum, 1);
+    if (url.includes('/foreign-rt/')) return { ok: false, status: 502, text: async () => 'upstream unavailable' };
+    const record = { id: 17, title: 'partial domestic report', securities: 'Fixture' };
+    return { ok: true, text: async () => JSON.stringify({ code: 200, data: { records: [record], total: 1, pageNum: 1, pageSize: 20 } }) };
+  };
+  savedTaskExecution = undefined;
+  savedExternalRecords = [];
+  const partialRes = responseMock();
+  await handler({ method: 'GET', query: { isImmediately: 'true' } }, partialRes);
+  assert.equal(partialRes.statusCode, 200);
+  assert.equal(partialRes.body.data.domesticCount, 1);
+  assert.equal(partialRes.body.data.foreignCount, 0);
+  assert.match(partialRes.body.data.errors[0], /foreign/);
+  assert.equal(savedTaskExecution.status, 'PARTIAL');
+  assert.equal(savedExternalRecords.length, 1, 'successful source records are persisted despite the other source failing');
+  assert.match(sentMail.html, /本次为部分结果/);
+
+  global.fetch = async (url, options) => {
+    const body = JSON.parse(options.body);
+    assert.equal(body.pageNum, 1);
+    const records = url.includes('/foreign-rt/') ? providerResponses.foreign : providerResponses.domestic;
+    return { ok: true, text: async () => JSON.stringify({ code: 200, data: { records, total: records.length, pageNum: 1, pageSize: 20 } }) };
+  };
   console.log('报告日报完整模拟验证通过：国内/国外链接、编码、HTML 转义、空标题和空结果。');
 }
 

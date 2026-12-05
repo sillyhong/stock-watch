@@ -20,7 +20,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         fetchHKRSI({
           reqType: EReqType.EASY_MONEY,
           klt: EKLT['5M'],
-          currentDate: dayjs()
+          currentDate: dayjs(),
+          triggerType: 'scheduled',
         })
       }, {
         timezone: "Asia/Shanghai",

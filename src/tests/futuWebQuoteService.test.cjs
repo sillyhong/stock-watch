@@ -5,6 +5,11 @@ const path = require('path');
 const ts = require('typescript');
 const axios = require('axios');
 const file = path.resolve('src/services/futuWebQuoteService.ts');
+const scheduleFile = path.resolve('src/services/usMarketSchedule.ts');
+const scheduleModule = new Module(scheduleFile, module);
+scheduleModule.filename = scheduleFile;
+scheduleModule.paths = Module._nodeModulePaths(path.dirname(scheduleFile));
+scheduleModule._compile(ts.transpileModule(fs.readFileSync(scheduleFile, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText, scheduleFile);
 const loaded = new Module(file, module);
 loaded.filename = file;
 loaded.paths = Module._nodeModulePaths(path.dirname(file));
@@ -14,6 +19,7 @@ const automaticMappings = new Map();
 let failSave = false;
 Module._load = function(request, parent, isMain) {
   if (request === './futuMappingStore') return { lookupFutuMapping: async () => savedInfo, saveFutuMappingForSources: async (code, value) => { if (failSave) throw new Error('disk unavailable'); automaticMappings.set(code, value); } };
+  if (request === './usMarketSchedule') return scheduleModule.exports;
   return originalLoad.call(this, request, parent, isMain);
 };
 try { loaded._compile(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText, file); }
@@ -61,6 +67,11 @@ async function run() {
   }
   assert.equal(pages, 1, 'stock metadata should be cached');
   assert.equal(quotes, 9);
+  savedInfo = { ...info, stockCode: 'TEST', marketLabel: 'US', marketType: 2 };
+  const american = await service.fetchFutuWebKlines('107.TEST', 15, { start: '2026-11-25', end: '2026-11-25' });
+  assert.equal(american.market, 107);
+  assert.equal(american.klines[0].split(',')[0], '2026-11-25 02:00');
+  assert.ok(automaticMappings.has('107.TEST'));
   savedInfo = { ...info, stockCode: '300086', stockId: '456' };
   const mapped = await service.fetchFutuWebKlines('0.300086', 101, { start: '2026-11-25', end: '2026-11-25' });
   assert.equal(mapped.code, '300086');
@@ -137,6 +148,32 @@ async function run() {
   await assert.rejects(service.resolveFutuStockInfo('1.600120'), /熔断/);
   assert.equal(pageAfterLimit, false, 'rate-limited search must not retry through the page');
   axios.get = searchMock;
+
+  savedInfo = { ...info, stockCode: 'AAPL', stockId: '205189', marketLabel: 'US', marketType: 2, marketCode: 11 };
+  const realNow = Date.now;
+  Date.now = () => Date.UTC(2026, 11, 7, 2, 0, 0);
+  try {
+    const capturedSessions = [];
+    axios.get = async (url, options) => {
+      if (url.includes('/get-kline')) {
+        capturedSessions.push({ type: options.params.type, session: options.params.session });
+        assert.equal(options.headers['quote-token'], service.signFutuWebParams(options.params));
+        return { data: { code: 0, data: { list: [example] } } };
+      }
+      return searchMock(url, options);
+    };
+    for (const klt of [15, 30, 60]) {
+      await service.fetchFutuWebKlines('105.AAPL', klt, { start: '2026-11-25', end: '2026-11-25' });
+    }
+    assert.deepEqual(capturedSessions, [
+      { type: '7', session: undefined },
+      { type: '8', session: 'ALL' },
+      { type: '9', session: 'ALL' },
+    ], 'only US 30/60-minute bars request all sessions after the activation instant');
+  } finally {
+    Date.now = realNow;
+    axios.get = searchMock;
+  }
   console.log('futu web quote tests passed');
 }
 run().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => { axios.get = originalGet; });

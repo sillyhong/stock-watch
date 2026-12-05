@@ -96,8 +96,11 @@ async function run() {
     '../interface': enums, './stockList': { FutuStockLists: {} }, '@/services/stockPoolService': service, './config': config,
     './sort': { sortByStockName: (value) => value },
     './dataFetcher': { batchFetchStockData: async (input) => { calls.push(input.stockLists); return { results: [], requestFailures: [], totalRequestCount: input.stockLists.length, successfulRequestCount: input.stockLists.length }; }, logRequestStatistics: () => {} },
-    './rsiProcessor': { processRSIDataAsync: async () => ({ rsiDataList: [], buyList: [], sellList: [] }) },
+    './rsiProcessor': { processRSIDataAsync: async () => ({ rsiDataList: [], buyList: [], sellList: [], stockResults: [] }) },
     './emailNotifier': { sendRSIEmailNotification: async () => {} }, './rsiDatabaseSaver': { RSIDatabaseSaver: {} },
+    '@/services/taskDataStore': { startTaskExecution: async () => null, finishTaskExecution: async () => {}, saveStockTaskResults: async () => 0 },
+    '@/services/taskDataContext': { withTaskDataContext: async (_context, work) => work() },
+    '@/services/taskTriggerContext': { getTaskTriggerType: () => null },
   });
   await rsi.fetchARSI({ klt: 15, sendEmail: false });
   assert.deepEqual(calls.pop(), ['0.300001', '1.600001']);
@@ -129,6 +132,9 @@ async function run() {
     './mainTrendProcessor': { detectMainTrendBatch: async (stocks) => { trendCalls.push(stocks.map((stock) => stock.code)); return []; } },
     './mainTrendConfig': { DEFAULT_MAIN_TREND_CONFIG: {} }, './emailNotifier': { getStockMailer: () => ({ sendMail: async () => {} }) },
     '@/services/mailConfiguration': { getMailAddresses: () => ({ from: 'sender@example.invalid', to: 'recipient@example.invalid' }), sanitizeMailError: () => new Error('邮件发送失败') },
+    '@/services/taskDataStore': { startTaskExecution: async () => null, finishTaskExecution: async () => {}, saveStockTaskResults: async () => 0 },
+    '@/services/taskDataContext': { withTaskDataContext: async (_context, work) => work() },
+    '@/services/taskTriggerContext': { getTaskTriggerType: () => null },
   });
   await trend.fetchAMainTrend({ config: { name: 'test day', marketType: 'A', eltConfig: 101 }, sendEmail: false });
   assert.deepEqual(trendCalls.pop(), ['1.600001']);

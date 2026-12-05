@@ -30,6 +30,7 @@ export const productionSchedulerEndpoints = [
   "/api/5-rsi-watch/us",
   "/api/30-rsi-watch/us",
   "/api/60-rsi-watch/a",
+  "/api/60-rsi-watch/us",
   "/api/day-rise/hk/60m",
   "/api/day-rise/us/60m",
   "/api/day-rise/a/30m",

@@ -17,6 +17,7 @@ Module._load = function(request, parent, main) {
   if (request === '@/services/eastmoneyBoardFallback') return { loadFallbackBoardStocks: async () => { throw new Error('fixture unavailable'); } };
   if (request === '@/services/futuMappingService') return { startFutuMappingJob: () => null };
   if (request === '@/services/futuStockPoolLocator') return { invalidateFutuStockPoolIndex: () => {} };
+  if (request === '@/config/eastmoneyMarketBoards') return { findMarketBoard: () => undefined };
   return load.call(this, request, parent, main);
 };
 try { compiled._compile(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText, file); }

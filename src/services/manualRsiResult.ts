@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
-const resultTasks = new Set(["rsi-watch-30m-a", "rsi-watch-60m-a"]);
+const resultTasks = new Set(["rsi-watch-30m-a", "rsi-watch-60m-a", "rsi-watch-60m-us"]);
 const ttlMs = 24 * 60 * 60 * 1000;
 const maxBytes = 512 * 1024;
 type ManualResult = { finishedAt: string; data: string[]; totalCount: number; truncated: boolean };

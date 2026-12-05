@@ -4,6 +4,7 @@ import isEmpty from "lodash/isEmpty";
 import { fetchUSRSI } from '@/pages/utils/fetchRSIAndSendEmail';
 import dayjs from 'dayjs';
 import { EKLT } from '@/pages/interface';
+import { isUS30Or60MonitorOpen, US_MARKET_TIMEZONE } from '@/services/usMarketSchedule';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,22 +19,28 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const isImmediately = immediateValue === 'true' || immediateValue === '1';
 
     if (isEmpty(USTask)) {
-      USTask = cron.schedule('*/30 22-23,0-4 * * 1-5', async () => {
+      USTask = cron.schedule('*/30 * * * *', async () => {
+        if (!isUS30Or60MonitorOpen()) return;
         if (scheduledRunInFlight) { console.warn('[30-rsi-watch:us] 上次任务仍在执行，跳过本次重叠触发。'); return; }
         scheduledRunInFlight = true;
-        try { await fetchUSRSI({ klt: EKLT['30M'], currentDate: dayjs() }); }
+        try { await fetchUSRSI({ klt: EKLT['30M'], currentDate: dayjs(), triggerType: 'scheduled' }); }
         catch { console.error('[30-rsi-watch:us] 定时任务执行失败。'); }
         finally { scheduledRunInFlight = false; }
       }, {
-        timezone: "Asia/Shanghai",
+        timezone: US_MARKET_TIMEZONE,
         scheduled: true
       });
 
-      if(isImmediately) {
-        rsiData = await fetchUSRSI({ klt: EKLT['30M'], sendEmail: false})
-      }
     }
-    res.status(200).json({ message: 'Cron job set to check US RSI every 30 minutes.',data: rsiData });
+    if(isImmediately) {
+      rsiData = await fetchUSRSI({ klt: EKLT['30M'], sendEmail: false, triggerType: 'manual' });
+    }
+    res.status(200).json({
+      message: 'US 30-minute RSI monitor ready.',
+      schedule: '美东核心盘；2026-12-06 21:00 ET起按23/5时段运行（每日20:00-21:00暂停）',
+      timezone: US_MARKET_TIMEZONE,
+      data: rsiData,
+    });
   } else if (req.method === 'DELETE') {
     if (USTask) {
       USTask.stop();

@@ -17,16 +17,16 @@ test('fallback rejects invalid identities and incomplete paging',async()=>{
  global.fetch=async()=>({ok:true,json:async()=>({success:true,result:{count:2,data:[stock,stock,stock]}})});await assert.rejects(api.loadFallbackBoardStocks('BK0459'),/分页数量异常/)}finally{global.fetch=previous}
 });
 test('preview can return labeled F10 data; save failure never writes a file',async()=>{
- const previous=global.fetch;let called=0;try{global.fetch=async()=>({ok:false,status:502});const api=load('src/pages/api/eastmoney/board-stocks.api.ts',{'@/services/futuMappingService':{startFutuMappingJob:()=>{throw Error('must not run')}},'@/services/futuStockPoolLocator':{invalidateFutuStockPoolIndex:()=>{}},'@/services/tencentBoardQuotes':{addTencentBoardQuotes:async stocks=>({stocks,quoteCount:0})},'@/services/eastmoneyBoardFallback':{loadFallbackBoardStocks:async()=>{called++;return {stocks:[{code:'300476',market:0,name:'胜宏科技',price:null,changePercent:null}],boardName:'元件'}}}}).default;
+ const previous=global.fetch;let called=0;try{global.fetch=async()=>({ok:false,status:502});const api=load('src/pages/api/eastmoney/board-stocks.api.ts',{'@/services/futuMappingService':{startFutuMappingJob:()=>{throw Error('must not run')}},'@/services/futuStockPoolLocator':{invalidateFutuStockPoolIndex:()=>{}},'@/services/tencentBoardQuotes':{addTencentBoardQuotes:async stocks=>({stocks,quoteCount:0})},'@/services/eastmoneyBoardFallback':{loadFallbackBoardStocks:async()=>{called++;return {stocks:[{code:'300476',market:0,name:'胜宏科技',price:null,changePercent:null}],boardName:'元件'}}},'@/config/eastmoneyMarketBoards':{findMarketBoard:()=>undefined}}).default;
  let a=response();await api({method:'GET',query:{bkCode:'BK0459',preview:'true'}},a);assert.equal(a.statusCode,200);assert.equal(a.body.degraded,true);assert.equal(a.body.source,'eastmoney-f10');assert.equal(a.body.filePath,null);assert.equal(a.body.stocks[0].price,null);
  let b=response();await api({method:'GET',query:{bkCode:'BK0459'}},b);assert.equal(b.statusCode,502);assert.equal(called,1);
  }finally{global.fetch=previous}
 });
 test('board list uses fallback on upstream 502 and can serve stale cached data',async()=>{
- const previous=global.fetch,now=Date.now;let called=0;try{global.fetch=async()=>({ok:false,status:502});const api=load('src/pages/api/eastmoney/boards.api.ts',{'@/services/eastmoneyBoardCache':{readBoardCache:async()=>undefined,writeBoardCache:async()=>{}},'@/services/eastmoneyBoardFallback':{loadFallbackBoards:async()=>{called++;if(called>1)throw Error('offline');return {boards:[{code:'BK0459',name:'元件',categories:['行业'],industryLevels:[2]}],conceptDate:'2026-12-02'}}}}).default;
- const a=response();await api({method:'GET'},a);assert.equal(a.statusCode,200);assert.equal(a.body.source,'datacenter');assert.equal(a.body.count,1);
- const b=response();await api({method:'GET'},b);assert.equal(called,1);Date.now=()=>now()+16*60*1000;
- const c=response();await api({method:'GET'},c);assert.equal(c.statusCode,200);assert.equal(c.body.stale,true);assert.equal(c.body.boards[0].code,'BK0459');
+ const previous=global.fetch,now=Date.now;let called=0;try{global.fetch=async()=>({ok:false,status:502});const api=load('src/pages/api/eastmoney/boards.api.ts',{'@/services/eastmoneyBoardCache':{readBoardCache:async()=>undefined,writeBoardCache:async()=>{}},'@/services/eastmoneyBoardFallback':{loadFallbackBoards:async()=>{called++;if(called>1)throw Error('offline');return {boards:[{code:'BK0459',name:'元件',categories:['行业'],industryLevels:[2]}],conceptDate:'2026-12-02'}}},'@/config/eastmoneyMarketBoards':{marketBoards:{HK:[],US:[]}}}).default;
+ const a=response();await api({method:'GET',query:{}},a);assert.equal(a.statusCode,200);assert.equal(a.body.source,'datacenter');assert.equal(a.body.count,1);
+ const b=response();await api({method:'GET',query:{}},b);assert.equal(called,1);Date.now=()=>now()+16*60*1000;
+ const c=response();await api({method:'GET',query:{}},c);assert.equal(c.statusCode,200);assert.equal(c.body.stale,true);assert.equal(c.body.boards[0].code,'BK0459');
  }finally{global.fetch=previous;Date.now=now}
 });
 
@@ -39,8 +39,8 @@ test('disk cache survives restart and ignores corrupted data',async()=>{
 
 test('stale restored cache returns immediately while the directory refreshes',async()=>{
  let resolveRefresh,started=false;const old=Date.now()-30*60*1000;const restored={boards:[{code:'BK0459',name:'元件',categories:['行业'],industryLevels:[2]}],fetchedAt:old,source:'datacenter',conceptDate:'2026-12-02'};
- const prev=global.fetch;try{global.fetch=async()=>({ok:false,status:502});const api=load('src/pages/api/eastmoney/boards.api.ts',{'@/services/eastmoneyBoardCache':{readBoardCache:async()=>restored,writeBoardCache:async()=>{}},'@/services/eastmoneyBoardFallback':{loadFallbackBoards:async()=>{started=true;return new Promise(resolve=>{resolveRefresh=resolve})}}}).default;
- const a=response();await api({method:'GET'},a);assert.equal(a.statusCode,200);assert.equal(a.body.stale,true);await new Promise(r=>setImmediate(r));assert.equal(started,true);resolveRefresh({boards:restored.boards,conceptDate:'2026-12-02'});await new Promise(r=>setImmediate(r));const b=response();await api({method:'GET'},b);assert.equal(b.body.stale,false);
+ const prev=global.fetch;try{global.fetch=async()=>({ok:false,status:502});const api=load('src/pages/api/eastmoney/boards.api.ts',{'@/services/eastmoneyBoardCache':{readBoardCache:async()=>restored,writeBoardCache:async()=>{}},'@/services/eastmoneyBoardFallback':{loadFallbackBoards:async()=>{started=true;return new Promise(resolve=>{resolveRefresh=resolve})}},'@/config/eastmoneyMarketBoards':{marketBoards:{HK:[],US:[]}}}).default;
+ const a=response();await api({method:'GET',query:{}},a);assert.equal(a.statusCode,200);assert.equal(a.body.stale,true);await new Promise(r=>setImmediate(r));assert.equal(started,true);resolveRefresh({boards:restored.boards,conceptDate:'2026-12-02'});await new Promise(r=>setImmediate(r));const b=response();await api({method:'GET',query:{}},b);assert.equal(b.body.stale,false);
  }finally{global.fetch=prev}
 });
 

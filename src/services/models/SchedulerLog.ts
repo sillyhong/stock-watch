@@ -180,7 +180,7 @@ SchedulerLog.init({
     comment: '定时任务名称',
   },
   job_type: {
-    type: DataTypes.ENUM('DAY_RSI_WATCH', 'BACKTREND_15RSI'),
+    type: DataTypes.ENUM('DAY_RSI_WATCH', 'BACKTREND_15RSI', 'BACKTREND_30RSI', 'BACKTREND_60RSI'),
     allowNull: false,
     comment: '任务类型',
   },
@@ -325,4 +325,4 @@ SchedulerLog.init({
   ],
 });
 
-export default SchedulerLog; 
+export default SchedulerLog;

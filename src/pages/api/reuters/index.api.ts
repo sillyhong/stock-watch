@@ -8,8 +8,10 @@ import { buildEmptyFetchedEntriesByRegion, buildEmptyTitlesByRegion, fetchReuter
 import { sendReutersIncrementEmail } from '@/services/reuters/reutersMailer';
 import { filterReutersEmailEntries, REUTERS_EMAIL_DATE_FILTER } from '@/services/reuters/reutersEmailFilter';
 import { computeIncrementalFetchedEntries, computeIncrementalTitles, persistReutersRun, readReutersDailyFile } from '@/services/reuters/reutersStorage';
-import { IReutersEntriesByRegion, IReutersRunResult } from '@/services/reuters/types';
+import { IReutersDailyFile, IReutersEntriesByRegion, IReutersRunResult } from '@/services/reuters/types';
 import { translateReutersTitlesByRegion } from '@/services/reuters/reutersTranslator';
+import { buildReutersExternalRecords } from '@/services/reuters/reutersPersistence';
+import { finishTaskExecution, saveExternalDataRecords, startTaskExecution } from '@/services/taskDataStore';
 
 export const dynamic = 'force-dynamic';
 
@@ -117,6 +119,7 @@ async function executeReutersTask(options: {
   const { sendEmail = true, trigger = 'scheduled', requestId = 'cron' } = options;
   const sourceMode = trigger === 'scheduled' ? 'google-news' : 'all';
   const startedAtMs = Date.now();
+  let executionId: number | null = null;
 
   if (isReutersJobRunning) {
     writeReutersLog('WARN', 'execution_rejected', { requestId, trigger, reason: 'another run is in progress' });
@@ -128,6 +131,14 @@ async function executeReutersTask(options: {
   try {
     const executedAt = dayjs().format('YYYY-MM-DD HH:mm:ss.SSS');
     const date = dayjs().format('YYYY-MM-DD');
+    executionId = await startTaskExecution({
+      taskId: 'reuters',
+      taskType: 'REUTERS',
+      marketType: 'ALL',
+      intervalCode: 'DAY',
+      triggerType: trigger,
+      requestedCount: 3,
+    });
     writeReutersLog('INFO', 'execution_started', { requestId, trigger, sourceMode, executedAt, sendEmail });
     const fetched = buildEmptyTitlesByRegion();
     const fetchedEntries = buildEmptyFetchedEntriesByRegion();
@@ -196,11 +207,13 @@ async function executeReutersTask(options: {
       china: [],
       iran: [],
     };
+    let incrementalFetchedEntries = buildEmptyFetchedEntriesByRegion();
+    let dailyFile: IReutersDailyFile | null = null;
 
     if (hasFetchedTitles(fetched)) {
-      const dailyFile = readReutersDailyFile(date);
+      dailyFile = readReutersDailyFile(date);
       incremental = computeIncrementalTitles(dailyFile, fetched);
-      const incrementalFetchedEntries = computeIncrementalFetchedEntries(dailyFile, fetchedEntries);
+      incrementalFetchedEntries = computeIncrementalFetchedEntries(dailyFile, fetchedEntries);
 
       if (incremental.us.length > 0 || incremental.china.length > 0 || incremental.iran.length > 0) {
         const translatedResult = await translateReutersTitlesByRegion(incrementalFetchedEntries);
@@ -212,9 +225,14 @@ async function executeReutersTask(options: {
 
       const persisted = persistReutersRun(date, executedAt, incrementalFetchedEntries, incrementalTranslated);
       filePath = persisted.filePath;
+      dailyFile = persisted.dailyFile;
       incremental = persisted.incremental;
       incrementalTranslated = persisted.incrementalTranslated;
     }
+
+    const externalRecords = buildReutersExternalRecords(fetchedEntries, dailyFile, incrementalTranslated);
+    const externalSavedCount = await saveExternalDataRecords({ executionId, records: externalRecords });
+    const externalPersistenceFailed = externalSavedCount !== null && externalRecords.length > 0 && externalSavedCount < externalRecords.length;
 
     let emailSent = false;
     let emailSkippedReason: string | undefined;
@@ -296,10 +314,21 @@ async function executeReutersTask(options: {
 
     lastReutersRunResult = runResult;
     const fetchedCount = runResult.fetched.us.length + runResult.fetched.china.length + runResult.fetched.iran.length;
-    writeReutersLog(fetchedCount === 0 ? 'ERROR' : errors.length > 0 ? 'WARN' : 'INFO', 'execution_completed', {
+    await finishTaskExecution({
+      executionId,
+      status: fetchedCount === 0 ? 'FAILED' : errors.length || externalPersistenceFailed ? 'PARTIAL' : 'SUCCESS',
+      successCount: fetchedCount,
+      failureCount: errors.length + Number(externalPersistenceFailed),
+      resultCount: externalRecords.length,
+      sourceSummary: sourcesByRegion as unknown as Record<string, unknown>,
+      errorSummary: [...errors, ...(externalPersistenceFailed ? ['Database persistence incomplete for Reuters records'] : [])].join('\n') || null,
+      emailSent,
+    });
+    const partial = errors.length > 0 || externalPersistenceFailed;
+    writeReutersLog(fetchedCount === 0 ? 'ERROR' : partial ? 'WARN' : 'INFO', 'execution_completed', {
       requestId,
       trigger,
-      outcome: fetchedCount === 0 ? 'failed' : errors.length > 0 ? 'partial' : 'success',
+      outcome: fetchedCount === 0 ? 'failed' : partial ? 'partial' : 'success',
       sourceMode,
       durationMs: Date.now() - startedAtMs,
       fetchedCounts: {
@@ -319,6 +348,12 @@ async function executeReutersTask(options: {
     });
     return runResult;
   } catch (error) {
+    await finishTaskExecution({
+      executionId,
+      status: 'FAILED',
+      failureCount: 1,
+      errorSummary: error instanceof Error ? error.message : String(error),
+    });
     writeReutersLog('ERROR', 'execution_failed', {
       requestId,
       trigger,

@@ -62,22 +62,22 @@ test('启动清单覆盖全部目录任务并只重试失败的注册', async ()
       '@/services/schedulerRegistry': { recordSchedulerAction: event => recorded.push(event) },
     });
     const endpoints = bootstrap.productionSchedulerEndpoints;
-    assert.equal(endpoints.length, 34);
-    assert.equal(new Set(endpoints).size, 34);
+    assert.equal(endpoints.length, 35);
+    assert.equal(new Set(endpoints).size, 35);
     for (const endpoint of endpoints) assert.equal(catalog.filter(task => task.endpoint === endpoint).length, 1, endpoint);
     bootstrap.startProductionSchedulerBootstrap(); bootstrap.startProductionSchedulerBootstrap();
     assert.equal(timers.filter(t => t.delay === 3000).length, 1);
     timers.find(t => t.delay === 3000).fn();
     for (let i = 0; i < 100 && !timers.some(t => t.delay === 15000); i++) await tick();
-    assert.equal(calls.length, 34);
-    assert.equal(recorded.length, 33);
+    assert.equal(calls.length, 35);
+    assert.equal(recorded.length, 34);
     assert.ok(calls.every(url => url.startsWith('http://127.0.0.1:3008/stock/api/') && !url.includes('?')));
     const retry = timers.find(t => t.delay === 15000);
     assert.ok(retry);
     retry.fn();
-    for (let i = 0; i < 100 && recorded.length < 34; i++) await tick();
-    assert.equal(recorded.length, 34);
-    assert.equal(calls.length, 35);
+    for (let i = 0; i < 100 && recorded.length < 35; i++) await tick();
+    assert.equal(recorded.length, 35);
+    assert.equal(calls.length, 36);
     assert.equal(calls.at(-1), 'http://127.0.0.1:3008/stock/api/backtrend/60-rsi/us');
   } finally {
     global.setTimeout = old.setTimeout; global.clearTimeout = old.clearTimeout; global.fetch = old.fetch;
@@ -101,13 +101,21 @@ function routeFixture(file, overrides = {}) {
     'node-cron': cron,
     'lodash/isEmpty': value => value == null,
     '@/pages/utils/fetchRSIAndSendEmail': { fetchARSI: fetcher, fetchHKRSI: fetcher, fetchUSRSI: fetcher },
-    '@/pages/interface': { EKLT: { '5M': 5, '30M': 30, '60M': 60 } },
+    '@/pages/interface': { EKLT: { '5M': 5, '15M': 15, '30M': 30, '60M': 60, DAY: 101 } },
     '@/pages/utils/config': { EReqType: { EASY_MONEY: 'EASY_MONEY', FU_TU: 'FU_TU' } },
     '@/services/schedulerService': { __esModule: true, default: service },
     '@/services/models/SchedulerLog': { EJobType: { BACKTREND_30RSI: 'BACKTREND_30RSI', BACKTREND_60RSI: 'BACKTREND_60RSI' }, EMarketType: { A:'A', HK:'HK', US:'US' } },
     '@/services/scheduledWorkQueue': { runScheduledSerial: (_key, work) => work() },
     '@/services/manualRsiResult': { saveManualRsiResult: async () => {} },
     '@/services/schedulerHistory': { appendSchedulerHistory: async event => { history.push(event); }, historyFailureReason: () => 'fixture failure' },
+    '@/services/usMarketSchedule': {
+      US_MARKET_TIMEZONE: 'America/New_York',
+      isUSRegularSessionOpen: () => true,
+      isUS30Or60MonitorOpen: () => true,
+      isUSMarketTradingDay: () => true,
+    },
+    '@/services/taskDataStore': { startTaskExecution: async () => null, finishTaskExecution: async () => {}, saveStockTaskResults: async () => 0 },
+    '@/services/taskDataContext': { withTaskDataContext: async (_context, work) => work(), getTaskDataContext: () => null },
   };
   const handler = loadTs(file, mock).default;
   async function call(method, query = {}) {
@@ -208,21 +216,102 @@ test('定时任务保留行情请求统计并标识部分失败', async () => {
 
 test('RSI 处理把实际行情统计传给定时历史，回调失败不影响采集', async () => {
   const config = { EReqType: { EASY_MONEY: 'EASY' }, ENABLE_DATABASE_STORAGE: false, BATCH_DELAY_RANGE: { min: 0, max: 0 }, PrePullDayConfig: { A: { 30: 5 } } };
+  const executionStarts = [];
   const mod = loadTs('src/pages/utils/fetchRSIAndSendEmail.ts', {
     '../interface': { EStockType: { A: 'A' }, EKLT: { DAY: 101, '15M': 15 } },
     './stockList': { FutuStockLists: {} },
-    '@/services/stockPoolService': { getTaskStocks: async () => ['fixture'] },
+    '@/services/stockPoolService': { getTaskStockSnapshot: async () => ({ stocks: ['fixture'], sources: [], version: 1, categoriesByCode: {} }) },
     './config': config,
     './sort': { sortByStockName: value => value },
     './dataFetcher': { batchFetchStockData: async () => ({ results: [], totalRequestCount: 3, successfulRequestCount: 2, requestFailures: [{}] }), logRequestStatistics: () => {} },
-    './rsiProcessor': { processRSIDataAsync: async () => ({ rsiDataList: [], buyList: [], sellList: [] }) },
+    './rsiProcessor': { processRSIDataAsync: async () => ({ rsiDataList: [], buyList: [], sellList: [], stockResults: [] }) },
     './emailNotifier': { sendRSIEmailNotification: async () => {} },
     './rsiDatabaseSaver': { RSIDatabaseSaver: {} },
+    '@/services/taskDataStore': { startTaskExecution: async input => { executionStarts.push(input); return null; }, finishTaskExecution: async () => {}, saveStockTaskResults: async () => 0 },
+    '@/services/taskDataContext': { withTaskDataContext: async (_context, work) => work() },
+    '@/services/taskTriggerContext': { getTaskTriggerType: () => null },
   });
   let actual;
   await mod.fetchARSI({ klt: 30, sendEmail: false, onRequestStats: stats => { actual = stats; } });
   assert.deepEqual(actual, { total: 3, successful: 2, failed: 1 });
+  assert.equal(executionStarts[0].triggerType, 'api');
   await assert.doesNotReject(mod.fetchARSI({ klt: 30, sendEmail: false, onRequestStats: () => { throw new Error('fixture'); } }));
+});
+
+test('RSI analysis failures are visible in execution counts and saved stock status', async () => {
+  const completions = [];
+  let savedRows;
+  const mod = loadTs('src/pages/utils/fetchRSIAndSendEmail.ts', {
+    '../interface': { EStockType: { US: 'US' }, EKLT: { DAY: 101, '15M': 15 } },
+    './stockList': { FutuStockLists: {} },
+    './config': { EReqType: { EASY_MONEY: 'EASY' }, BATCH_DELAY_RANGE: { min: 0, max: 0 }, PrePullDayConfig: { US: { 15: 2 } } },
+    '@/services/stockPoolService': { getTaskStockSnapshot: async () => ({ stocks: ['105.AAPL'], sources: ['test'], version: 1, categoriesByCode: {} }) },
+    './sort': { sortByStockName: value => value },
+    './dataFetcher': {
+      batchFetchStockData: async () => ({ results: [{ requestedStock: '105.AAPL', source: 'eastmoney' }], totalRequestCount: 1, successfulRequestCount: 1, requestFailures: [] }),
+      logRequestStatistics: () => {},
+    },
+    './rsiProcessor': { processRSIDataAsync: async () => ({
+      rsiDataList: [], buyList: [], sellList: [], processingFailureCount: 1,
+      processingErrorSummary: 'indicator fixture failure (1)',
+      stockResults: [{ stockCode: '105.AAPL', stockName: 'Fixture', sourceProvider: 'EASTMONEY', sourceStatus: 'ANALYSIS_FAILED', signal: null }],
+    }) },
+    './emailNotifier': { sendRSIEmailNotification: async () => {} },
+    './rsiDatabaseSaver': { RSIDatabaseSaver: {} },
+    '@/services/taskDataStore': {
+      startTaskExecution: async () => 41,
+      finishTaskExecution: async input => completions.push(input),
+      saveStockTaskResults: async input => { savedRows = input.rows; return input.rows.length; },
+    },
+    '@/services/taskDataContext': { withTaskDataContext: async (_context, work) => work() },
+    '@/services/taskTriggerContext': { getTaskTriggerType: () => null },
+  });
+
+  await mod.fetchUSRSI({ klt: 15, sendEmail: false });
+  assert.equal(completions[0].status, 'FAILED');
+  assert.equal(completions[0].successCount, 0);
+  assert.equal(completions[0].failureCount, 1);
+  assert.match(completions[0].errorSummary, /indicator fixture failure/);
+  assert.equal(savedRows[0].sourceStatus, 'ANALYSIS_FAILED');
+});
+
+test('legacy A 股 15 分钟 RSI distinguishes manual and scheduled executions', async () => {
+  const scheduled = [];
+  const fetchCalls = [];
+  const handler = loadTs('src/pages/api/15-rsi-watch/a.api.ts', {
+    'node-cron': { schedule: (expression, callback) => { const task = { expression, callback, stop() {} }; scheduled.push(task); return task; } },
+    'lodash/isEmpty': value => value == null,
+    '@/pages/utils/fetchRSIAndSendEmail': { fetchARSI: async options => { fetchCalls.push(options); return []; } },
+    '@/pages/interface': { EKLT: { '15M': 15 } },
+    '@/pages/utils/config': { EReqType: { EASY_MONEY: 'EASY' } },
+  }).default;
+  const result = {};
+  const response = { status(code) { result.status = code; return this; }, json(value) { result.body = value; return this; }, setHeader() {}, end() {} };
+  await handler({ method: 'GET', query: { isImmediately: 'true' } }, response);
+  assert.equal(result.status, 200);
+  assert.equal(fetchCalls[0].triggerType, 'manual');
+  await scheduled[0].callback();
+  assert.equal(fetchCalls[1].triggerType, 'scheduled');
+});
+
+test('HK/US minute RSI routes label immediate and cron executions correctly', async () => {
+  const cases = [
+    ['15-rsi-watch/hk', '15M'],
+    ['15-rsi-watch/us', '15M'],
+    ['30-rsi-watch/hk', '30M'],
+    ['30-rsi-watch/us', '30M'],
+  ];
+  for (const [route, interval] of cases) {
+    const task = routeFixture(`src/pages/api/${route}.api.ts`);
+    assert.equal((await task.call('GET')).code, 200, route);
+    assert.equal(task.requests.length, 0, route);
+    assert.equal((await task.call('GET', { isImmediately: 'true' })).code, 200, route);
+    assert.equal(task.requests[0].triggerType, 'manual', route);
+    await task.scheduled[0].callback();
+    assert.equal(task.requests[1].triggerType, 'scheduled', route);
+    assert.equal(task.requests[0].klt, interval === '15M' ? 15 : 30, route);
+  }
+
 });
 
 test('A 股长时间手动任务后台执行，返回 202，禁止重复并记录完成结果', async () => {

@@ -4,6 +4,7 @@ import isEmpty from "lodash/isEmpty";
 import { fetchUSRSI } from '@/pages/utils/fetchRSIAndSendEmail';
 import dayjs from 'dayjs';
 import { EKLT } from '@/pages/interface';
+import { isUSRegularSessionOpen, US_MARKET_TIMEZONE } from '@/services/usMarketSchedule';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,14 +16,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     let rsiData: unknown;
 
     if (isEmpty(USTask)) {
-      USTask = cron.schedule('*/5 22-23,0-4 * * 1-5', async () => {
+      USTask = cron.schedule('*/5 * * * 1-5', async () => {
+        if (!isUSRegularSessionOpen()) return;
         if (scheduledRunInFlight) { console.warn('[5-rsi-watch:us] 上次任务仍在执行，跳过本次重叠触发。'); return; }
         scheduledRunInFlight = true;
-        try { await fetchUSRSI({ klt: EKLT['5M'], currentDate: dayjs() }); }
+        try { await fetchUSRSI({ klt: EKLT['5M'], currentDate: dayjs(), triggerType: 'scheduled' }); }
         catch { console.error('[5-rsi-watch:us] 定时任务执行失败。'); }
         finally { scheduledRunInFlight = false; }
       }, {
-        timezone: "Asia/Shanghai",
+        timezone: US_MARKET_TIMEZONE,
         scheduled: true
       });
       // rsiData = await fetchUSRSI({ klt: EKLT['5M'], sendEmail: false})

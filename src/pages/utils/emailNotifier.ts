@@ -48,7 +48,7 @@ export function getStockMailer() {
   return nodemailer.createTransport(getMailTransportOptions('STOCK'));
 }
 
-export const createEmailItem = (item: [string, number], kltDesc: string | undefined, stockLink: string, stockName: string, suggestion: ERSISuggestion, backtestingStr: string = '',currentPriceChange = '', currentTradeStr = '', increaseStr = '') => {
+export const createEmailItem = (item: [string, number | string], kltDesc: string | undefined, stockLink: string, stockName: string, suggestion: ERSISuggestion, backtestingStr: string = '',currentPriceChange = '', currentTradeStr = '', increaseStr = '') => {
   const stockColor = [ERSISuggestion.BUY, ERSISuggestion.MUST_BUY].includes(suggestion) ? 'green' : 'red'
   const buyColor = [ERSISuggestion.MUST_BUY, ERSISuggestion.MUST_SELL].includes(suggestion) ? 'red' : 'orange'
   return `<tr><td>${item[0]}</td><td>${kltDesc}</td><td><a href="${stockLink}" style="color: ${stockColor};">${stockName}</a></td><td>${item[1]} [${currentPriceChange}]</td><td style="color: ${buyColor};">${suggestion} ${backtestingStr} ${currentTradeStr} ${increaseStr}</td></tr>`;
@@ -744,4 +744,4 @@ const highlightTodayRecords = (emailList: string[], currentDate: Dayjs): string[
     
     return itemStr;
   });
-}; 
+};

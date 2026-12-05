@@ -1,6 +1,7 @@
 import SchedulerLog, { EJobType, EMarketType, EExecutionStatus } from './models/SchedulerLog';
 import { Op } from 'sequelize';
 import { ENABLE_DATABASE_STORAGE } from '../pages/utils/config';
+import { withTaskTriggerContext } from './taskTriggerContext';
 
 // 定时器执行上下文接口
 export interface ISchedulerContext {
@@ -141,11 +142,13 @@ export class SchedulerService {
     executionFunction: () => Promise<T>,
     timeoutMs: number = 30 * 60 * 1000 // 30分钟
   ): Promise<T | null> {
+    const runTask = () => withTaskTriggerContext(context.isManual ? 'manual' : 'scheduled', executionFunction);
+
     // 检查数据库存储是否启用
     if (!ENABLE_DATABASE_STORAGE) {
       // console.log(`🔄 数据库存储已禁用，直接执行任务不记录日志: ${context.jobName}`);
       try {
-        const result = await executionFunction();
+        const result = await runTask();
         console.log(`✅ 任务执行成功 [${context.jobName}] (数据库禁用模式)`);
         return result;
       } catch (error) {
@@ -154,10 +157,14 @@ export class SchedulerService {
       }
     }
 
-    const log = await this.createExecutionLog(context);
+    let log: SchedulerLog | null = null;
+    try {
+      log = await this.createExecutionLog(context);
+    } catch (error) {
+      console.error(`⚠️ 定时器日志创建失败，继续执行任务 [${context.jobName}]:`, error instanceof Error ? error.message : String(error));
+    }
     if (!log) {
-      // 如果日志创建失败，直接执行任务
-      return await executionFunction();
+      return await runTask();
     }
 
     let timeoutHandle: NodeJS.Timeout | null = null;
@@ -168,34 +175,42 @@ export class SchedulerService {
       timeoutHandle = setTimeout(async () => {
         if (!isCompleted) {
           isCompleted = true;
-          await this.recordTimeout(log.id);
+          try {
+            await this.recordTimeout(log.id);
+          } catch (error) {
+            console.error(`⚠️ 定时器超时日志写入失败 [${context.jobName}]:`, error instanceof Error ? error.message : String(error));
+          }
         }
       }, timeoutMs);
 
       // 执行任务
-      const result = await executionFunction();
+      const result = await runTask();
       
       if (!isCompleted) {
         isCompleted = true;
         clearTimeout(timeoutHandle);
         
         // 判断结果类型并记录
-        if (Array.isArray(result)) {
-          await this.recordSuccess(log.id, { 
-            success: true, 
-            dataCount: result.length,
-            details: { resultType: 'array', resultLength: result.length }
-          });
-        } else if (typeof result === 'object' && result !== null) {
-          await this.recordSuccess(log.id, { 
-            success: true,
-            details: { resultType: 'object', result }
-          });
-        } else {
-          await this.recordSuccess(log.id, { 
-            success: true,
-            details: { resultType: typeof result, result }
-          });
+        try {
+          if (Array.isArray(result)) {
+            await this.recordSuccess(log.id, {
+              success: true,
+              dataCount: result.length,
+              details: { resultType: 'array', resultLength: result.length }
+            });
+          } else if (typeof result === 'object' && result !== null) {
+            await this.recordSuccess(log.id, {
+              success: true,
+              details: { resultType: 'object', result }
+            });
+          } else {
+            await this.recordSuccess(log.id, {
+              success: true,
+              details: { resultType: typeof result, result }
+            });
+          }
+        } catch (logError) {
+          console.error(`⚠️ 定时器成功日志写入失败，任务已完成 [${context.jobName}]:`, logError instanceof Error ? logError.message : String(logError));
         }
       }
 
@@ -207,10 +222,14 @@ export class SchedulerService {
         if (timeoutHandle) clearTimeout(timeoutHandle);
         
         const errorMessage = error instanceof Error ? error.message : String(error);
-        await this.recordFailure(log.id, {
-          success: false,
-          errorMessage,
-        });
+        try {
+          await this.recordFailure(log.id, {
+            success: false,
+            errorMessage,
+          });
+        } catch (logError) {
+          console.error(`⚠️ 定时器失败日志写入失败 [${context.jobName}]:`, logError instanceof Error ? logError.message : String(logError));
+        }
       }
 
       // 重新抛出错误，让调用方决定如何处理
@@ -397,6 +416,13 @@ export class SchedulerService {
       '5 18 * * 1-5': '工作日 18:05',
       '4 17 * * 1-5': '工作日 17:04',
       '3 17 * * 1-5': '工作日 17:03',
+      '0 14 * * 1-5': '美东工作日 14:00 ET',
+      '0 5 * * 1-5': '美东工作日 05:00 ET',
+      '4 4 * * 1-5': '美东工作日 04:04 ET',
+      '14 4 * * 1-5': '美东工作日 04:14 ET',
+      '40 13 * * 1-5': '美东工作日 13:40 ET',
+      '40 14 * * 1-5': '美东工作日 14:40 ET',
+      '40 15 * * 1-5': '美东工作日 15:40 ET',
     };
 
     return cronDescriptions[cronExpression] || cronExpression;

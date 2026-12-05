@@ -18,7 +18,7 @@ export class FutuMappingConflictError extends Error {
 }
 
 function isCompatibleMapping(secid: string, info: StockInfo): boolean {
-  const match = /^(0|1|105|106|116)\.([A-Za-z0-9.-]+)$/.exec(secid);
+  const match = /^(0|1|105|106|107|116)\.([A-Za-z0-9.-]+)$/.exec(secid);
   if (!match || !info || typeof info !== 'object') return false;
   const [, market, code] = match;
   const exchange = market === '1' ? 'SH' : market === '0' ? (/^(4|8|92)/.test(code) ? 'BJ' : 'SZ') : market === '116' ? 'HK' : 'US';

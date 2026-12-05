@@ -11,6 +11,9 @@
 .label { margin-bottom: 8px; color: #8da3bb; font-size: 12px; }
 .presetCode { margin-left: 4px; opacity: .65; font-size: 11px; }
 .actions { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(220px, 1fr) minmax(260px, 1.15fr); align-items: start; gap: 18px; margin-top: 22px; }
+.directoryHeading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.directoryHeading .label { margin-bottom: 8px; }
+.boardNotice { margin-top: 6px; color: #9db6cc; font-size: 12px; line-height: 1.5; }
 .alert { margin-top: 16px; }
 .boardError { margin-top: 6px; color: #ffb4a8; font-size: 12px; }
 .code { font-family: ui-monospace, SFMono-Regular, monospace; color: #9cb9d4; }

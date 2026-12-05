@@ -62,14 +62,15 @@ import dayjs, { Dayjs } from "dayjs";
 import { EStockType, EKLT, IFetchUSRSIParams, IRequestStats } from "../interface";
 import { IFutuStockInfo } from "../interface/futu";
 import { FutuStockLists } from "./stockList";
-import { getTaskStocks } from "@/services/stockPoolService";
+import { getTaskStockSnapshot } from "@/services/stockPoolService";
 import { BATCH_DELAY_RANGE, EReqType, PrePullDayConfig } from "./config";
 import { sortByStockName } from "./sort";
 import { batchFetchStockData, logRequestStatistics } from "./dataFetcher";
 import { processRSIDataAsync } from "./rsiProcessor";
 import { sendRSIEmailNotification } from "./emailNotifier";
-import { RSIDatabaseSaver } from "./rsiDatabaseSaver";
-import { ENABLE_DATABASE_STORAGE } from "./config";
+import { finishTaskExecution, saveStockTaskResults, startTaskExecution } from '@/services/taskDataStore';
+import { withTaskDataContext } from '@/services/taskDataContext';
+import { getTaskTriggerType } from '@/services/taskTriggerContext';
 
 // ================================= 核心函数 =================================
 
@@ -86,6 +87,7 @@ const prehandleFetch = async ({
   klt,
   isBacktesting = false,
   onRequestStats,
+  triggerType,
 }: {
   reqType?: EReqType;
   stockType: EStockType;
@@ -94,20 +96,31 @@ const prehandleFetch = async ({
   sendEmail?: boolean;
   isBacktesting?: boolean;
   onRequestStats?: (stats: IRequestStats) => void;
+  triggerType?: 'scheduled' | 'manual' | 'api';
 }) => {
+  const interval = klt === EKLT.DAY ? 'day' : `${klt}m`;
+  const taskId = isBacktesting ? `backtrend-${interval}-${stockType.toLowerCase()}` : klt === EKLT.DAY ? `day-rsi-watch-${stockType.toLowerCase()}` : `rsi-watch-${interval}-${stockType.toLowerCase()}`;
+  const taskType = isBacktesting ? 'BACKTREND' : 'RSI';
+  const resolvedTriggerType = triggerType ?? getTaskTriggerType() ?? 'api';
+  let executionStartedByProcessor = false;
   try {
     // 根据请求类型选择对应的股票列表
-    const interval = klt === EKLT.DAY ? "day" : `${klt}m`;
-    const taskId = isBacktesting ? `backtrend-${interval}-${stockType.toLowerCase()}` : klt === EKLT.DAY ? `day-rsi-watch-${stockType.toLowerCase()}` : `rsi-watch-${interval}-${stockType.toLowerCase()}`;
-    const configuredStocks = await getTaskStocks(taskId);
+    const poolSnapshot = await getTaskStockSnapshot(taskId);
+    const configuredStocks = poolSnapshot.stocks;
+    if (!configuredStocks.length) throw new Error(`任务股票池为空: ${taskId}`);
     let stockLists: (string | IFutuStockInfo)[] = configuredStocks;
     if (reqType === EReqType.FU_TU) {
       const configuredCodes = new Set(configuredStocks.map((stock) => stock.split('.')[1]));
+      const configuredCodeBySymbol = new Map(configuredStocks.map((stock) => [stock.split('.')[1].toUpperCase(), stock]));
       const legacyStocks = FutuStockLists[klt as keyof typeof FutuStockLists]?.[stockType] ?? [];
       stockLists = legacyStocks.flat().filter((stock) =>
         !!stock && typeof stock === 'object' && 'stockCode' in stock &&
         configuredCodes.has(String(stock.stockCode)) && !!stock.stockId && !!stock.quoteToken,
-      ).map((stock) => ({ ...stock, stockId: String(stock.stockId) }));
+      ).map((stock) => ({
+        ...stock,
+        stockCode: configuredCodeBySymbol.get(String(stock.stockCode).toUpperCase()) ?? stock.stockCode,
+        stockId: String(stock.stockId),
+      }));
       console.log(`[${stockType}][${klt}] 富途旧映射匹配 ${stockLists.length}/${configuredCodes.size} 只；未匹配股票无法使用富途`);
       if (!stockLists.length) throw new Error(`富途没有可用的股票映射: ${taskId}`);
     }
@@ -116,6 +129,7 @@ const prehandleFetch = async ({
       throw new Error(`未找到对应的股票列表: reqType=${reqType}, klt=${klt}, stockType=${stockType}`);
     }
 
+    executionStartedByProcessor = true;
     return await fetchRSIAndSendEmail({
       reqType,
       stockLists: stockLists as (string | IFutuStockInfo)[],
@@ -125,8 +139,26 @@ const prehandleFetch = async ({
       klt,
       isBacktesting,
       onRequestStats,
+      taskContext: poolSnapshot,
+      triggerType: resolvedTriggerType,
     });
   } catch (error) {
+    if (!executionStartedByProcessor) {
+      const executionId = await startTaskExecution({
+        taskId,
+        taskType,
+        marketType: stockType,
+        intervalCode: klt === EKLT.DAY ? 'DAY' : `${klt}M`,
+        triggerType: resolvedTriggerType,
+        requestedCount: 0,
+      });
+      await finishTaskExecution({
+        executionId,
+        status: 'FAILED',
+        failureCount: 1,
+        errorSummary: error instanceof Error ? error.message : String(error),
+      });
+    }
     console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}][${stockType}][${klt}] 预处理失败:`, error);
     throw error;
   }
@@ -177,6 +209,8 @@ export const fetchRSIAndSendEmail = async ({
   isBacktesting = false,
   batchDelayRange = BATCH_DELAY_RANGE,
   onRequestStats,
+  taskContext,
+  triggerType = getTaskTriggerType() ?? 'api',
 }: {
   reqType: EReqType;
   stockLists: (string | IFutuStockInfo)[];
@@ -187,13 +221,42 @@ export const fetchRSIAndSendEmail = async ({
   isBacktesting?: boolean;
   batchDelayRange?: { min: number, max: number}
   onRequestStats?: (stats: IRequestStats) => void;
+  taskContext?: { taskId: string; market: 'A' | 'HK' | 'US'; sources: string[]; version: number; categoriesByCode: Record<string, string[]> };
+  triggerType?: 'scheduled' | 'manual' | 'api';
 }) => {
+  let executionId: number | null = null;
+  let successCount = 0;
+  let failureCount = 0;
+  let resultCount = 0;
+  let emailSent = false;
   try {
     // ================================= 数据获取 =================================
     const prePullDay = PrePullDayConfig[stockType][klt];
     const startFormatDay = dayjs(currentDate).subtract(prePullDay, 'day').format('YYYYMMDD');
 
-    const fetchResult = await batchFetchStockData({
+    const taskId = taskContext?.taskId ?? `${isBacktesting ? 'backtrend' : klt === EKLT.DAY ? 'day-rsi-watch' : 'rsi-watch'}-${klt === EKLT.DAY ? 'day' : `${klt}m`}-${stockType.toLowerCase()}`;
+    const taskType = isBacktesting ? 'BACKTREND' : 'RSI';
+    executionId = await startTaskExecution({
+      taskId,
+      taskType,
+      marketType: stockType,
+      intervalCode: klt === EKLT.DAY ? 'DAY' : `${klt}M`,
+      triggerType,
+      poolSources: taskContext?.sources,
+      poolVersion: taskContext?.version,
+      requestedCount: stockLists.length,
+    });
+    const runContext = {
+      executionId,
+      taskId,
+      taskType,
+      marketType: stockType,
+      intervalCode: klt === EKLT.DAY ? 'DAY' : `${klt}M`,
+      categoriesByCode: taskContext?.categoriesByCode,
+      persistenceErrors: [],
+    };
+
+    const fetchResult = await withTaskDataContext(runContext, () => batchFetchStockData({
       reqType,
       stockLists,
       stockType: stockType.toString(),
@@ -201,7 +264,9 @@ export const fetchRSIAndSendEmail = async ({
       startFormatDay,
       endFormatDay: dayjs(currentDate).format('YYYY-MM-DD'),
       batchDelayRange
-    });
+    }));
+    successCount = fetchResult.successfulRequestCount;
+    failureCount = fetchResult.requestFailures.length;
 
     // 打印请求统计
     logRequestStatistics(reqType, fetchResult, stockType.toString(), klt);
@@ -214,7 +279,7 @@ export const fetchRSIAndSendEmail = async ({
     }
 
     // ================================= RSI数据处理 =================================
-    const processResult = await processRSIDataAsync({
+    const processResult = await withTaskDataContext(runContext, () => processRSIDataAsync({
       allResults: fetchResult.results,
       reqType,
       stockLists,
@@ -222,9 +287,27 @@ export const fetchRSIAndSendEmail = async ({
       klt,
       currentDate,
       isBacktesting
-    });
+    }));
 
     const { rsiDataList, buyList, sellList } = processResult;
+    const requestFailureCount = failureCount;
+    const processingFailureCount = processResult.processingFailureCount ?? 0;
+    const processingPartialCount = processResult.processingPartialCount ?? 0;
+    successCount = Math.max(0, successCount - processingFailureCount - processingPartialCount);
+    failureCount += processingFailureCount + processingPartialCount;
+    resultCount = processResult.stockResults.length;
+    await withTaskDataContext(runContext, () => saveStockTaskResults({
+      executionId,
+      taskId,
+      taskType,
+      marketType: stockType,
+      intervalCode: klt === EKLT.DAY ? 'DAY' : `${klt}M`,
+      categoriesByCode: taskContext?.categoriesByCode,
+      rows: processResult.stockResults.map((row) => ({
+        ...row,
+        resultData: { ...row.resultData, isBacktesting, klt, reqType },
+      })),
+    }));
 
 
     // ================================= 邮件发送 =================================
@@ -239,34 +322,30 @@ export const fetchRSIAndSendEmail = async ({
           currentDate,
           isBacktesting,
         });
+        emailSent = true;
       } catch (emailError) {
         console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] 邮件发送失败:`, emailError);
       }
     }
 
-    // ================================= 数据库保存 ⭐ 新增功能 =================================
-    if (ENABLE_DATABASE_STORAGE && reqType === EReqType.EASY_MONEY && [EKLT["15M"], EKLT.DAY].includes(klt) && isBacktesting) {
-      try {
-        // 异步保存RSI数据到数据库，不阻塞主流程
-        if (rsiDataList && rsiDataList.length > 0) {
-          RSIDatabaseSaver.saveRSIResults({
-            rsiDataList,
-            stockType,
-            klt,
-            reqType,
-            isBacktesting,
-            currentDate
-          }).catch(error => {
-            console.warn(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}][${stockType}][${klt}] 数据库保存异步失败:`, error);
-          });
-        }
-      } catch (databaseError) {
-        // 数据库保存失败不影响主流程
-        console.warn(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}][${stockType}][${klt}] 数据库保存失败:`, databaseError);
-      }
-    } else if (!ENABLE_DATABASE_STORAGE) {
-      // console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}][${stockType}][${klt}] 数据库存储已禁用，跳过RSI数据保存`);
-    }
+    await finishTaskExecution({
+      executionId,
+      status: failureCount ? (successCount > 0 || processingPartialCount > 0 ? 'PARTIAL' : 'FAILED') : 'SUCCESS',
+      successCount,
+      failureCount,
+      resultCount,
+      emailSent,
+      sourceSummary: fetchResult.results.reduce<Record<string, number>>((summary, item) => {
+        const source = (item as { source?: string })?.source ?? 'unknown';
+        summary[source] = (summary[source] ?? 0) + 1;
+        return summary;
+      }, {} as Record<string, number>),
+      errorSummary: [
+        requestFailureCount ? fetchResult.requestFailures.slice(0, 10).map((failure) => `${failure.stockId}: ${failure.errorMessage}`).join('\n') : null,
+        processResult.processingErrorSummary,
+      ].filter(Boolean).join('\n') || null,
+      persistenceErrors: runContext.persistenceErrors,
+    });
 
     // ================================= 结果返回 =================================
     let finalRSIData = rsiDataList;
@@ -278,6 +357,7 @@ export const fetchRSIAndSendEmail = async ({
   return finalRSIData;
 
 } catch (error) {
+  await finishTaskExecution({ executionId, status: 'FAILED', successCount, failureCount: Math.max(1, failureCount), resultCount, errorSummary: error instanceof Error ? error.message : String(error), emailSent });
   console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}][${stockType}][${klt}] 主流程执行失败:`, error);
   throw error;
 }
@@ -309,7 +389,9 @@ export const fetchRSIDataWithDetails = async ({
   stockType,
   klt = EKLT['15M'],
   isBacktesting = false,
-  batchDelayRange = BATCH_DELAY_RANGE
+  batchDelayRange = BATCH_DELAY_RANGE,
+  triggerType = getTaskTriggerType() ?? 'api',
+  taskContext,
 }: {
   reqType: EReqType;
   stockLists: (string | IFutuStockInfo)[];
@@ -317,14 +399,23 @@ export const fetchRSIDataWithDetails = async ({
   klt: EKLT;
   currentDate?: Dayjs;
   isBacktesting?: boolean;
-  batchDelayRange?: { min: number, max: number}
+  batchDelayRange?: { min: number, max: number};
+  triggerType?: 'scheduled' | 'manual' | 'api';
+  taskContext?: { taskId: string; market: 'A' | 'HK' | 'US'; sources: string[]; version?: number; categoriesByCode: Record<string, string[]> };
 }) => {
+  const taskId = taskContext?.taskId ?? `${isBacktesting ? 'backtrend' : klt === EKLT.DAY ? 'day-rsi-watch' : 'rsi-watch'}-${klt === EKLT.DAY ? 'day' : `${klt}m`}-${stockType.toLowerCase()}`;
+  const taskType = isBacktesting ? 'BACKTREND' : 'RSI';
+  const intervalCode = klt === EKLT.DAY ? 'DAY' : `${klt}M`;
+  const executionId = await startTaskExecution({ taskId, taskType, marketType: stockType, intervalCode, triggerType, poolSources: taskContext?.sources, poolVersion: taskContext?.version, requestedCount: stockLists.length });
+  let successCount = 0;
+  let failureCount = 0;
   try {
     // ================================= 数据获取 =================================
     const prePullDay = PrePullDayConfig[stockType][klt];
     const startFormatDay = dayjs(currentDate).subtract(prePullDay, 'day').format('YYYYMMDD');
 
-    const fetchResult = await batchFetchStockData({
+    const runContext = { executionId, taskId, taskType, marketType: stockType, intervalCode, categoriesByCode: taskContext?.categoriesByCode, persistenceErrors: [] as string[] };
+    const fetchResult = await withTaskDataContext(runContext, () => batchFetchStockData({
       reqType,
       stockLists,
       stockType: stockType.toString(),
@@ -332,16 +423,18 @@ export const fetchRSIDataWithDetails = async ({
       startFormatDay,
       endFormatDay: dayjs(currentDate).format('YYYY-MM-DD'),
       batchDelayRange
-    });
+    }));
 
     // 打印请求统计
     logRequestStatistics(reqType, fetchResult, stockType.toString(), klt);
+    successCount = fetchResult.successfulRequestCount;
+    failureCount = fetchResult.requestFailures.length;
     if (fetchResult.totalRequestCount > 0 && fetchResult.successfulRequestCount === 0) {
       throw new Error('所有股票行情请求均失败，请检查东方财富和富途兜底日志');
     }
 
     // ================================= RSI数据处理 =================================
-    const processResult = await processRSIDataAsync({
+    const processResult = await withTaskDataContext(runContext, () => processRSIDataAsync({
       allResults: fetchResult.results,
       reqType,
       stockLists,
@@ -349,13 +442,28 @@ export const fetchRSIDataWithDetails = async ({
       klt,
       currentDate,
       isBacktesting
-    });
+    }));
+    const processingFailureCount = processResult.processingFailureCount ?? 0;
+    const processingPartialCount = processResult.processingPartialCount ?? 0;
+    successCount = Math.max(0, fetchResult.successfulRequestCount - processingFailureCount - processingPartialCount);
+    failureCount += processingFailureCount + processingPartialCount;
+    await withTaskDataContext(runContext, () => saveStockTaskResults({
+      executionId,
+      taskId,
+      taskType,
+      marketType: stockType,
+      intervalCode,
+      categoriesByCode: taskContext?.categoriesByCode,
+      rows: processResult.stockResults.map((row) => ({ ...row, resultData: { ...row.resultData, isBacktesting, reqType } })),
+    }));
+    await finishTaskExecution({ executionId, status: failureCount ? (successCount > 0 || processingPartialCount > 0 ? 'PARTIAL' : 'FAILED') : 'SUCCESS', successCount, failureCount, resultCount: processResult.stockResults.length, sourceSummary: fetchResult.results.reduce<Record<string, number>>((summary, item) => { const source = (item as { source?: string })?.source ?? 'unknown'; summary[source] = (summary[source] ?? 0) + 1; return summary; }, {}), errorSummary: [fetchResult.requestFailures.length ? fetchResult.requestFailures.slice(0, 10).map((failure) => `${failure.stockId}: ${failure.errorMessage}`).join('\n') : null, processResult.processingErrorSummary].filter(Boolean).join('\n') || null, persistenceErrors: runContext.persistenceErrors });
 
     console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}][${stockType}][${klt}] 完整处理结果: rsiData=${processResult.rsiDataList.length}, buy=${processResult.buyList.length}, sell=${processResult.sellList.length}`);
     
     return processResult; // 返回完整的 { rsiDataList, buyList, sellList }
 
   } catch (error) {
+    await finishTaskExecution({ executionId, status: 'FAILED', successCount, failureCount: Math.max(1, failureCount), errorSummary: error instanceof Error ? error.message : String(error) });
     console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}][${stockType}][${klt}] RSI详细数据获取失败:`, error);
     throw error;
   }

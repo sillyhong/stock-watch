@@ -7,6 +7,7 @@ import dayjs from 'dayjs';
 import { EKLT } from '@/pages/interface';
 import SchedulerService, { ISchedulerContext } from '@/services/schedulerService';
 import { EJobType, EMarketType } from '@/services/models/SchedulerLog';
+import { isUSMarketTradingDay, US_MARKET_TIMEZONE } from '@/services/usMarketSchedule';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,7 +20,7 @@ async function executeScheduledUSBacktrendTask(): Promise<unknown[] | null> {
     jobType: EJobType.BACKTREND_15RSI,
     marketType: EMarketType.US,
     apiPath: '/api/backtrend/15-rsi/us',
-    cronExpression: '4 17 * * 1-5',
+    cronExpression: '4 4 * * 1-5',
     isManual: false,
   };
 
@@ -52,7 +53,7 @@ async function executeManualUSBacktrendTask(triggeredBy?: string): Promise<unkno
     jobType: EJobType.BACKTREND_15RSI,
     marketType: EMarketType.US,
     apiPath: '/api/backtrend/15-rsi/us',
-    cronExpression: '4 17 * * 1-5',
+    cronExpression: '4 4 * * 1-5',
     isManual: true,
     triggeredBy,
   };
@@ -85,18 +86,19 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       if (isEmpty(USBacktrendTask)) {
         console.log('📅 创建美股15分钟RSI回测定时任务...');
         
-        USBacktrendTask = cron.schedule('4 17 * * 1-5', async () => {
+        USBacktrendTask = cron.schedule('4 4 * * 1-5', async () => {
+          if (!isUSMarketTradingDay()) return;
           try {
             await runScheduledSerial('backtest:US', executeScheduledUSBacktrendTask);
           } catch (error) {
             console.error('❌ 美股15分钟RSI回测定时任务执行失败:', error);
           }
         }, {
-          timezone: "Asia/Shanghai",
+          timezone: US_MARKET_TIMEZONE,
           scheduled: true
         });
 
-        console.log('✅ 美股15分钟RSI回测定时任务创建成功，将在工作日17:04执行');
+        console.log('✅ 美股15分钟RSI回测定时任务创建成功，将在美东工作日04:04执行');
       }
       
       // 执行手动任务
@@ -106,14 +108,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
       res.status(200).json({ 
         message: 'Cron job set to US [15]RSI backtrend every workday',
-        schedule: '工作日 17:04',
+        schedule: '美东工作日 04:04',
         market: '美股',
         task_type: '15分钟RSI回测',
         data: rsiData,
         monitoring: {
           enabled: true,
           job_name: SchedulerService.generateJobName(EJobType.BACKTREND_15RSI, EMarketType.US),
-          cron_description: SchedulerService.getCronDescription('4 17 * * 1-5')
+          cron_description: SchedulerService.getCronDescription('4 4 * * 1-5'),
+          timezone: US_MARKET_TIMEZONE,
         }
       });
 

@@ -9,11 +9,19 @@ export interface IStockFetchResult {
     kind: 'stock-fetch-result';
     requestedStock: string | IFutuStockInfo;
     response: unknown;
+    source?: 'eastmoney' | 'futu' | 'unknown';
 }
 
 export interface IFutuApiResponse {
     data?: {
       stockId?: string;
+      code?: string;
+      market?: number;
+      name?: string;
+      decimal?: number;
+      dktotal?: number;
+      preKPrice?: number;
+      klines?: string[];
       list?: Array<{
         time: number;
         open: number;

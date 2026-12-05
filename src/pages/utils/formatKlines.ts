@@ -32,12 +32,10 @@ const sourceDataArray = (sourceData.klines ?? []).map((v: string, index: number)
       close: parseFloat(tempobj[2]),
       high: parseFloat(tempobj[3]),
       low: parseFloat(tempobj[4]),
-      // 需要获取最后三位，根据长度获取
-      volume: parseFloat(tempobj[tempobj.length -3 ]),
-      volume_money: parseFloat(tempobj[tempobj.length -2]),
-      zf: parseFloat(tempobj[tempobj.length -1]),
-      // volume: parseFloat(tempobj[5]),
-      // volume_money: parseFloat(tempobj[6]),
+      // Eastmoney and normalized Futu rows both place volume/amount/amplitude after OHLC.
+      volume: parseFloat(tempobj[5]),
+      volume_money: parseFloat(tempobj[6]),
+      zf: parseFloat(tempobj[7]),
       // zf: parseFloat(tempobj[7]),
       zdf: parseFloat(tempobj[8]),
       zde: parseFloat(tempobj[9]),

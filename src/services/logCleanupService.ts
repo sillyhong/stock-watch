@@ -23,6 +23,10 @@ export type LogCleanupSummary = {
   deletedFiles: number;
   failedFiles: number;
   deletedSchedulerLogs: number;
+  deletedTaskExecutions: number;
+  deletedStockResults: number;
+  deletedKlines: number;
+  deletedExternalRecords: number;
   errors: string[];
 };
 
@@ -155,6 +159,7 @@ export async function runLogCleanup(options: { dryRun?: boolean } = {}): Promise
     const files = Array.from(new Set([...collectReutersFiles(), ...collectLogFiles()]));
     const fileResult = deleteFiles(files, cutoff, mode, errors);
     let deletedSchedulerLogs = 0;
+    let deletedTaskData = { executions: 0, stockResults: 0, klines: 0, externalRecords: 0 };
 
     if (mode === "delete") {
       try {
@@ -163,6 +168,12 @@ export async function runLogCleanup(options: { dryRun?: boolean } = {}): Promise
         deletedSchedulerLogs = await SchedulerService.cleanupOldLogs(LOG_CLEANUP_RETENTION_DAYS);
       } catch (error) {
         errors.push(`scheduler_logs: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      try {
+        const { cleanupExpiredTaskData } = await import("@/services/taskDataStore");
+        deletedTaskData = await cleanupExpiredTaskData();
+      } catch (error) {
+        errors.push(`task_data: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
 
@@ -176,6 +187,10 @@ export async function runLogCleanup(options: { dryRun?: boolean } = {}): Promise
       deletedFiles: fileResult.deletedFiles,
       failedFiles: fileResult.failedFiles,
       deletedSchedulerLogs,
+      deletedTaskExecutions: deletedTaskData.executions,
+      deletedStockResults: deletedTaskData.stockResults,
+      deletedKlines: deletedTaskData.klines,
+      deletedExternalRecords: deletedTaskData.externalRecords,
       errors,
     };
     state.lastRun = summary;

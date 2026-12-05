@@ -11,6 +11,7 @@
     "build": "next build",
     "start": "next start -p 3008",
     "deploy": "node scripts/deploy.js",
+    "db:migrate": "node scripts/db-migrate.cjs",
     "lint": "next lint",
     "lint:fix": "eslint . --fix"
   },

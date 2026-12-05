@@ -21,7 +21,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       HTask = cron.schedule('05 */30 10-16 * * 1-5', ()=>{
         fetchHKRSI({
           klt: EKLT['30M'],
-          currentDate: dayjs()
+          currentDate: dayjs(),
+          triggerType: 'scheduled',
         })
       }, {
         timezone: "Asia/Shanghai",
@@ -41,7 +42,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     //   }); 
     // }
     if(isImmediately) {
-      rsiData = await fetchHKRSI({ klt: EKLT['30M'], sendEmail: false})
+      rsiData = await fetchHKRSI({ klt: EKLT['30M'], sendEmail: false, triggerType: 'manual' })
     }
 
     res.status(200).json({ message: 'Cron job set to check HK RSI every 30 minutes.', data: rsiData });

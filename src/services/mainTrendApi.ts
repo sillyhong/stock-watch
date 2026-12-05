@@ -5,8 +5,7 @@ import dayjs from "dayjs";
 import { fetchAMainTrend } from "@/pages/utils/fetchMainTrendAndSendEmail";
 import { EReqType } from "@/pages/utils/config";
 import { MainTrendConfigs, type IMainTrendConditionConfig } from "@/pages/utils/mainTrendConfig";
-import { EJobType, EMarketType } from "@/services/models/SchedulerLog";
-import SchedulerService, { type ISchedulerContext } from "@/services/schedulerService";
+import { isUSMarketTradingDay, US_MARKET_TIMEZONE } from "@/services/usMarketSchedule";
 
 export type MainTrendMarket = "a" | "hk" | "us";
 export type MainTrendInterval = "day" | "60m" | "30m";
@@ -17,13 +16,13 @@ type MainTrendTask = ReturnType<typeof cron.schedule>;
 const cronExpressions: Record<MainTrendKey, string> = {
   "a/day": "0 2 * * 1-5",
   "hk/day": "20 2 * * 1-5",
-  "us/day": "40 2 * * 1-5",
+  "us/day": "40 13 * * 1-5",
   "a/60m": "0 3 * * 1-5",
   "hk/60m": "20 3 * * 1-5",
-  "us/60m": "40 3 * * 1-5",
+  "us/60m": "40 14 * * 1-5",
   "a/30m": "0 4 * * 1-5",
   "hk/30m": "20 4 * * 1-5",
-  "us/30m": "40 4 * * 1-5",
+  "us/30m": "40 15 * * 1-5",
 };
 const tasks = new Map<MainTrendKey, MainTrendTask>();
 
@@ -37,12 +36,6 @@ const configMap: Record<MainTrendKey, IMainTrendConditionConfig> = {
   "us/day": MainTrendConfigs.US_DAY_MAIN_TREND,
   "us/60m": MainTrendConfigs.US_MIN_60_MAIN_TREND,
   "us/30m": MainTrendConfigs.US_MIN_30_MAIN_TREND,
-};
-
-const marketMap: Record<MainTrendMarket, EMarketType> = {
-  a: EMarketType.A,
-  hk: EMarketType.HK,
-  us: EMarketType.US,
 };
 
 function getParam(value: string | string[] | undefined) {
@@ -63,35 +56,19 @@ function isImmediate(req: NextApiRequest) {
 
 function getScheduleLabel(key: MainTrendKey): string {
   const [hour, minute] = cronExpressions[key].split(" ");
-  return `工作日 ${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`;
+  const prefix = key.startsWith("us/") ? "美东工作日" : "工作日";
+  return `${prefix} ${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`;
 }
 
-function getContext(key: MainTrendKey, isManual: boolean, triggeredBy?: string): ISchedulerContext {
-  const market = key.split("/")[0] as MainTrendMarket;
-  const interval = key.split("/")[1];
-  const apiPath = `/api/day-rise/${key}`;
-  return {
-    jobName: `${SchedulerService.generateJobName(EJobType.DAY_RSI_WATCH, marketMap[market])}_${interval.toUpperCase()}`,
-    jobType: EJobType.DAY_RSI_WATCH,
-    marketType: marketMap[market],
-    apiPath,
-    cronExpression: cronExpressions[key],
-    isManual,
-    triggeredBy,
-  };
-}
-
-async function executeTask(key: MainTrendKey, config: IMainTrendConditionConfig, isManual: boolean, triggeredBy?: string) {
-  const context = getContext(key, isManual, triggeredBy);
-  return SchedulerService.executeWithLogging(context, () =>
-    fetchAMainTrend({
-      reqType: EReqType.EASY_MONEY,
-      currentDate: dayjs(),
-      sendEmail: true,
-      stockType: config.marketType,
-      config,
-    }),
-  );
+async function executeTask(key: MainTrendKey, config: IMainTrendConditionConfig, isManual: boolean) {
+  return fetchAMainTrend({
+    reqType: EReqType.EASY_MONEY,
+    currentDate: dayjs(),
+    sendEmail: true,
+    stockType: config.marketType,
+    config,
+    triggerType: isManual ? 'manual' : 'scheduled',
+  });
 }
 
 export default async function mainTrendHandler(req: NextApiRequest, res: NextApiResponse) {
@@ -113,17 +90,18 @@ export default async function mainTrendHandler(req: NextApiRequest, res: NextApi
       tasks.set(
         key,
         cron.schedule(cronExpressions[key], async () => {
+          if (market === "us" && !isUSMarketTradingDay()) return;
           try {
             await runScheduledSerial(`main-trend:${market}`, () => executeTask(key, config, false));
           } catch (error) {
             console.error(`[main-trend:${key}] scheduled task failed`, error);
           }
-        }, { timezone: "Asia/Shanghai", scheduled: true }),
+        }, { timezone: market === "us" ? US_MARKET_TIMEZONE : "Asia/Shanghai", scheduled: true }),
       );
     }
 
     const data = isImmediate(req)
-      ? await executeTask(key, config, true, String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "unknown"))
+      ? await executeTask(key, config, true)
       : undefined;
 
     return res.status(200).json({
@@ -133,6 +111,7 @@ export default async function mainTrendHandler(req: NextApiRequest, res: NextApi
       interval,
       config_name: config.name,
       schedule: getScheduleLabel(key),
+      timezone: market === "us" ? US_MARKET_TIMEZONE : "Asia/Shanghai",
       conditions: {
         condition1: config.macd.description,
         condition2: config.ma.description,

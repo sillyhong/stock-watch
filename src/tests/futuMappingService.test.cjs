@@ -91,6 +91,7 @@ async function run() {
     '@/services/futuStockPoolLocator': locator,
     '@/services/tencentBoardQuotes': { addTencentBoardQuotes: async stocks => ({ stocks, quoteCount: 0 }) },
     '@/services/eastmoneyBoardFallback': { loadFallbackBoardStocks: async () => { throw new Error('fixture unavailable'); } },
+    '@/config/eastmoneyMarketBoards': { findMarketBoard: () => undefined },
   }).default;
   function response() { return { statusCode: 200, setHeader() {}, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } }; }
   const preview = response();

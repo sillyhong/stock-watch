@@ -32,6 +32,7 @@ Module._load = function(request, parent, isMain) {
   if (request === './config') return config;
   if (request === './header') return headers;
   if (request === '@/services/futuQuoteService') return futu;
+  if (request === '@/services/taskDataStore') return { intervalForKlt: (klt) => `${klt}M`, persistFetchedKlines: async () => 0 };
   return originalLoad.call(this, request, parent, isMain);
 };
 try { loaded._compile(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText, file); }

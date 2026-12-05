@@ -10,6 +10,7 @@ import {
   reserveBaogaoDailyCalls,
 } from '@/services/baogaoDailyQuota';
 import { getBaogaoAuthorization } from '@/services/platformConfigService';
+import { finishTaskExecution, saveExternalDataRecords, startTaskExecution } from '@/services/taskDataStore';
 
 export const dynamic = 'force-dynamic';
 
@@ -60,6 +61,7 @@ interface IDailyEmailPayload {
   foreignTruncationReason?: BaogaoTruncationReason;
   apiCallsUsedToday: number;
   apiCallsRemainingToday: number;
+  errors: string[];
   startDate: string;
   endDate: string;
   executedAt: string;
@@ -70,15 +72,17 @@ interface IBaogaoFetchResult {
   total: number;
   truncated: boolean;
   truncationReason?: BaogaoTruncationReason;
+  error?: string;
 }
 
-type BaogaoTruncationReason = 'member-limit' | 'daily-call-limit';
+type BaogaoTruncationReason = 'member-limit' | 'daily-call-limit' | 'fetch-error';
 
 interface IBaogaoSearchState extends IBaogaoFetchResult {
   url: string;
   baseBody: Record<string, unknown>;
   currentPage: number;
   maxPage: number;
+  failed?: boolean;
 }
 
 class BaogaoBusinessError extends Error {
@@ -101,6 +105,7 @@ interface IBaogaoTaskResult {
   foreignTruncationReason?: BaogaoTruncationReason;
   apiCallsUsedToday: number;
   apiCallsRemainingToday: number;
+  errors: string[];
 }
 
 function isImmediatelyRequested(value: string | string[] | undefined): boolean {
@@ -202,8 +207,25 @@ function createBaogaoSearchState(
   };
 }
 
+function createFailedSearchState(url: string, body: Record<string, unknown>, error: unknown): IBaogaoSearchState {
+  const message = error instanceof Error ? error.message : String(error);
+  return {
+    url,
+    baseBody: body,
+    records: [],
+    total: 0,
+    truncated: true,
+    truncationReason: 'fetch-error',
+    error: message,
+    failed: true,
+    currentPage: 1,
+    maxPage: 1,
+  };
+}
+
 function hasMoreBaogaoPages(search: IBaogaoSearchState): boolean {
-  return search.currentPage < search.maxPage
+  return !search.failed
+    && search.currentPage < search.maxPage
     && search.records.length < MAX_REPORTS_PER_QUERY
     && search.records.length < search.total;
 }
@@ -238,15 +260,24 @@ async function fetchBaogaoReportsWithinDailyLimit(
   domestic: IBaogaoFetchResult;
   foreign: IBaogaoFetchResult;
   usage: Awaited<ReturnType<typeof getBaogaoDailyUsage>>;
+  errors: string[];
 }> {
   const authorization = await getBaogaoAuthorization();
   const usageAfterInitialReservation = await reserveBaogaoDailyCalls(2);
-  const [domesticFirstPage, foreignFirstPage] = await Promise.all([
+  const [domesticFirstPage, foreignFirstPage] = await Promise.allSettled([
     fetchBaogaoPage(DOMESTIC_REPORT_URL, { ...domesticBody, pageNum: 1 }, true, authorization),
     fetchBaogaoPage(FOREIGN_REPORT_URL, { ...foreignBody, pageNum: 1 }, true, authorization),
   ]);
-  const domestic = createBaogaoSearchState(DOMESTIC_REPORT_URL, domesticBody, domesticFirstPage);
-  const foreign = createBaogaoSearchState(FOREIGN_REPORT_URL, foreignBody, foreignFirstPage);
+  const errors: string[] = [];
+  const domestic = domesticFirstPage.status === 'fulfilled'
+    ? createBaogaoSearchState(DOMESTIC_REPORT_URL, domesticBody, domesticFirstPage.value)
+    : createFailedSearchState(DOMESTIC_REPORT_URL, domesticBody, domesticFirstPage.reason);
+  const foreign = foreignFirstPage.status === 'fulfilled'
+    ? createBaogaoSearchState(FOREIGN_REPORT_URL, foreignBody, foreignFirstPage.value)
+    : createFailedSearchState(FOREIGN_REPORT_URL, foreignBody, foreignFirstPage.reason);
+  if (domestic.error) errors.push(`[domestic] ${domestic.error}`);
+  if (foreign.error) errors.push(`[foreign] ${foreign.error}`);
+  if (domestic.failed && foreign.failed) throw new Error(errors.join('; '));
 
   let remainingCalls = usageAfterInitialReservation.remainingCalls;
   let nextSearch: 'domestic' | 'foreign' = 'foreign';
@@ -264,7 +295,11 @@ async function fetchBaogaoReportsWithinDailyLimit(
         remainingCalls = 0;
         break;
       }
-      throw error;
+      search.failed = true;
+      search.truncated = true;
+      search.truncationReason = 'fetch-error';
+      search.error = error instanceof Error ? error.message : String(error);
+      errors.push(`[${search === domestic ? 'domestic' : 'foreign'}] ${search.error}`);
     }
 
     remainingCalls -= 1;
@@ -272,6 +307,7 @@ async function fetchBaogaoReportsWithinDailyLimit(
   }
 
   [domestic, foreign].forEach((search) => {
+    if (search.failed) return;
     if (hasMoreBaogaoPages(search)) {
       search.truncated = true;
       search.truncationReason = 'daily-call-limit';
@@ -285,6 +321,7 @@ async function fetchBaogaoReportsWithinDailyLimit(
     domestic,
     foreign,
     usage: await getBaogaoDailyUsage(),
+    errors,
   };
 }
 
@@ -355,7 +392,9 @@ function buildTruncationNotice(
   if (!reason) return '';
   const limitMessage = reason === 'daily-call-limit'
     ? `受 Baogao 每日 ${BAOGAO_DAILY_CALL_LIMIT} 次查询调用上限影响`
-    : '受非会员最多查看前 1,000 条结果限制';
+    : reason === 'fetch-error'
+      ? '上游接口请求失败，已保留本次已成功获取的结果'
+      : '受非会员最多查看前 1,000 条结果限制';
   return `<p class="limit-notice">${limitMessage}，本邮件展示 ${records.length} / ${total} 篇。</p>`;
 }
 
@@ -371,6 +410,7 @@ function generateDailyEmailHtml(payload: IDailyEmailPayload): string {
     foreignTruncationReason,
     apiCallsUsedToday,
     apiCallsRemainingToday,
+    errors,
     startDate,
     endDate,
     executedAt,
@@ -428,6 +468,15 @@ function generateDailyEmailHtml(payload: IDailyEmailPayload): string {
       padding: 22px 32px;
       background: #f7faff;
       border-bottom: 1px solid #e5edf9;
+    }
+    .error-notice {
+      margin: 0 32px 18px;
+      padding: 12px 16px;
+      border: 1px solid #f2c9a5;
+      border-radius: 10px;
+      background: #fff8f1;
+      color: #8a4b08;
+      font-size: 13px;
     }
     .card {
       background: #ffffff;
@@ -522,6 +571,8 @@ function generateDailyEmailHtml(payload: IDailyEmailPayload): string {
       <p>覆盖日期 ${startDate} 至 ${endDate}，执行时间 ${executedAt}</p>
     </div>
 
+    ${errors.length ? `<div class="error-notice">本次为部分结果：${errors.map(escapeHtml).join('<br>')}</div>` : ''}
+
     <div class="summary">
       <div class="card">
         <div class="card-label">国内研报数量</div>
@@ -614,8 +665,17 @@ async function sendDailyEmail(payload: IDailyEmailPayload): Promise<void> {
   } catch (error) { throw sanitizeMailError(error); }
 }
 
-async function executeBaogaoDailyTask(): Promise<IBaogaoTaskResult> {
+async function executeBaogaoDailyTask(triggerType: 'scheduled' | 'manual' = 'scheduled'): Promise<IBaogaoTaskResult> {
   const { startDate, endDate } = buildDateRange();
+  const executionId = await startTaskExecution({
+    taskId: 'baogao-daily',
+    taskType: 'RESEARCH_REPORT',
+    marketType: 'ALL',
+    intervalCode: 'DAY',
+    triggerType,
+  });
+
+  try {
 
   const domesticBaseBody = {
     releaseDate: '',
@@ -642,8 +702,36 @@ async function executeBaogaoDailyTask(): Promise<IBaogaoTaskResult> {
     sortMode: ESORT_MODE.TIME
   };
 
-  const { domestic: domesticResult, foreign: foreignResult, usage } =
+  const { domestic: domesticResult, foreign: foreignResult, usage, errors } =
     await fetchBaogaoReportsWithinDailyLimit(domesticBaseBody, foreignBaseBody);
+
+  const safeFields = ['id', 'title', 'titleZh', 'reportType', 'industry', 'securities', 'stockCode', 'stockName', 'authors', 'pages', 'page', 'reDate', 'isNew', 'isDepthResearch', 'pdfUrl', 'author', 'lang', 'companycode', 'companyName', 'rate', 'updatea'];
+  const toStoredRecord = (record: IBaogaoRecord) => {
+    const raw = record as Record<string, unknown>;
+    return Object.fromEntries(safeFields.filter((key) => raw[key] !== undefined).map((key) => [key, raw[key]]));
+  };
+  const externalRecords = [
+    ...domesticResult.records.map((record) => ({
+      provider: 'BAOGAO',
+      dataType: 'RESEARCH_REPORT',
+      category: 'DOMESTIC',
+      businessKey: `domestic:${record.id ?? ''}:${record.reDate ?? ''}:${record.title ?? ''}`,
+      title: record.titleZh || record.title || '未命名研报',
+      publishedAt: record.reDate,
+      payload: toStoredRecord(record),
+    })),
+    ...foreignResult.records.map((record) => ({
+      provider: 'BAOGAO',
+      dataType: 'RESEARCH_REPORT',
+      category: 'FOREIGN',
+      businessKey: `foreign:${record.id ?? ''}:${record.reDate ?? ''}:${record.title ?? ''}`,
+      title: record.titleZh || record.title || '未命名研报',
+      publishedAt: record.reDate,
+      payload: toStoredRecord(record),
+    })),
+  ];
+  const externalSavedCount = await saveExternalDataRecords({ executionId, records: externalRecords });
+  const externalPersistenceFailed = externalSavedCount !== null && externalRecords.length > 0 && externalSavedCount < externalRecords.length;
 
   const payload: IDailyEmailPayload = {
     domesticReports: domesticResult.records,
@@ -656,12 +744,24 @@ async function executeBaogaoDailyTask(): Promise<IBaogaoTaskResult> {
     foreignTruncationReason: foreignResult.truncationReason,
     apiCallsUsedToday: usage.usedCalls,
     apiCallsRemainingToday: usage.remainingCalls,
+    errors,
     startDate,
     endDate,
     executedAt: dayjs().format('YYYY-MM-DD HH:mm:ss'),
   };
 
   await sendDailyEmail(payload);
+
+  await finishTaskExecution({
+    executionId,
+    status: domesticResult.truncated || foreignResult.truncated || errors.length || externalPersistenceFailed ? 'PARTIAL' : 'SUCCESS',
+    successCount: externalRecords.length,
+    failureCount: errors.length + Number(externalPersistenceFailed),
+    resultCount: externalRecords.length,
+    sourceSummary: { domesticTotal: domesticResult.total, foreignTotal: foreignResult.total, apiCallsUsed: usage.usedCalls },
+    emailSent: true,
+    errorSummary: [...errors, domesticResult.truncationReason, foreignResult.truncationReason, ...(externalPersistenceFailed ? ['Database persistence incomplete for report records'] : [])].filter(Boolean).join('; ') || null,
+  });
 
   return {
     startDate,
@@ -676,15 +776,20 @@ async function executeBaogaoDailyTask(): Promise<IBaogaoTaskResult> {
     foreignTruncationReason: foreignResult.truncationReason,
     apiCallsUsedToday: usage.usedCalls,
     apiCallsRemainingToday: usage.remainingCalls,
+    errors,
   };
+  } catch (error) {
+    await finishTaskExecution({ executionId, status: 'FAILED', failureCount: 1, errorSummary: error instanceof Error ? error.message : String(error) });
+    throw error;
+  }
 }
 
-function runBaogaoDailyTask(): Promise<IBaogaoTaskResult> {
+function runBaogaoDailyTask(triggerType: 'scheduled' | 'manual' = 'scheduled'): Promise<IBaogaoTaskResult> {
   if (baogaoDailyTaskRun) {
     return baogaoDailyTaskRun;
   }
 
-  const currentRun = executeBaogaoDailyTask();
+  const currentRun = executeBaogaoDailyTask(triggerType);
   baogaoDailyTaskRun = currentRun;
   return currentRun.finally(() => {
     if (baogaoDailyTaskRun === currentRun) {
@@ -702,8 +807,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         baogaoDailyTask = cron.schedule(CRON_EXPRESSION, async () => {
           try {
             console.log('🚀 开始执行 Baogao 每日研报定时任务...');
-            const result = await runBaogaoDailyTask();
-            if (result.domesticTruncated || result.foreignTruncated) {
+            const result = await runBaogaoDailyTask('scheduled');
+            if (result.domesticTruncated || result.foreignTruncated || result.errors.length) {
               console.warn('⚠️ Baogao 日报部分结果受限:', result);
             }
             console.log('✅ Baogao 每日研报定时任务执行完成:', result);
@@ -718,7 +823,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
       let executionResult = null;
       if (isImmediately) {
-        executionResult = await runBaogaoDailyTask();
+        executionResult = await runBaogaoDailyTask('manual');
       }
 
       return res.status(200).json({

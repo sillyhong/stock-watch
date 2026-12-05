@@ -52,7 +52,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         void fetchARSI({
           reqType: EReqType.EASY_MONEY,
           klt: EKLT['5M'],
-          currentDate: dayjs()
+          currentDate: dayjs(),
+          triggerType: 'scheduled',
         }).catch((error) => console.error('[5m-rsi-a] 东方财富任务失败:', error));
       }, {
         timezone: "Asia/Shanghai",

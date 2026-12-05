@@ -37,7 +37,7 @@ async function loadSources(): Promise<Map<string, FutuMappingSource[]>> {
         for (const declaration of statement.declarationList.declarations) {
           if (!declaration.initializer || !ts.isArrayLiteralExpression(declaration.initializer)) continue;
           for (const element of declaration.initializer.elements) {
-            if (ts.isStringLiteral(element) && /^(?:0|1|105|106|116)\.[A-Za-z0-9.-]+$/.test(element.text)) codes.add(element.text);
+            if (ts.isStringLiteral(element) && /^(?:0|1|105|106|107|116)\.[A-Za-z0-9.-]+$/.test(element.text)) codes.add(element.text);
           }
         }
       }

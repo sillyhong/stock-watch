@@ -24,6 +24,7 @@ set -eu
 if [ "${1:-}" = "--version" ]; then echo 11.29.0; exit; fi
 if [ "${1:-}" = "--dir" ]; then dest="$2"; shift 2; else dest="$PWD"; fi
 if [ "${1:-}" = "install" ]; then mkdir -p "$dest/node_modules/.bin"; printf new-dependencies > "$dest/node_modules/marker"; printf '#!/bin/sh\\n' > "$dest/node_modules/.bin/next"; chmod +x "$dest/node_modules/.bin/next"; exit; fi
+if [ "${1:-}" = "run" ] && [ "${2:-}" = "db:migrate" ]; then printf '%s\\n' "$NODE_ENV" >> "$TEST_MIGRATION_LOG"; exit; fi
 if [ "${1:-}" = "run" ] && [ "${2:-}" = "build" ]; then mkdir -p .next; printf '%s' "$TEST_BUILD_ID" > .next/BUILD_ID; exit; fi
 exit 1
 ''', True)
@@ -48,12 +49,13 @@ exit 1
     run(['git','clone','-q','--branch','main',str(bare),str(server)])
     write(server/'config/.env.production.local','fixture=1\n');write(server/'.next/BUILD_ID','original-build');write(server/'node_modules/marker','old-dependencies');write(server/'node_modules/.bin/next','#!/bin/sh\n',True)
     write(root/'dummy-key','fixture'); (root/'dummy-key').chmod(0o600)
-    env={**os.environ,'PATH':str(bins)+os.pathsep+os.environ.get('PATH',''),'DEPLOY_HOST':'localhost','DEPLOY_USER':'fixture','DEPLOY_KEY_PATH':str(root/'dummy-key'),'DEPLOY_NODE_PATH':str(bins/'node'),'DEPLOY_REMOTE_NODE_DIR':str(bins),'DEPLOY_REMOTE_DIR':str(server),'TEST_RESTART_LOG':str(root/'restarts'),'TEST_BUILD_ID':'build-one'}
+    env={**os.environ,'PATH':str(bins)+os.pathsep+os.environ.get('PATH',''),'DEPLOY_HOST':'localhost','DEPLOY_USER':'fixture','DEPLOY_KEY_PATH':str(root/'dummy-key'),'DEPLOY_NODE_PATH':str(bins/'node'),'DEPLOY_REMOTE_NODE_DIR':str(bins),'DEPLOY_REMOTE_DIR':str(server),'TEST_RESTART_LOG':str(root/'restarts'),'TEST_MIGRATION_LOG':str(root/'migrations'),'TEST_BUILD_ID':'build-one'}
     write(local/'change.txt','release one');run(['git','add','.'],cwd=local);run(['git','commit','-qm','release one'],cwd=local);run(['git','push','-q'],cwd=local)
     result=run([str(node),'scripts/deploy.js'],cwd=local,env=env,check=False)
     if result.returncode: raise AssertionError('successful deployment failed:\n'+result.stdout)
     first=run(['git','rev-parse','HEAD'],cwd=local).stdout.strip();assert run(['git','rev-parse','HEAD'],cwd=server).stdout.strip()==first
     assert (server/'.next/BUILD_ID').read_text()=='build-one'; assert (server/'node_modules/marker').read_text()=='old-dependencies'
+    assert (root/'migrations').read_text().splitlines()==['production']
     print('Success: committed source deployed; existing dependencies reused')
     write(local/'pnpm-lock.yaml','lockfileVersion: 9.0\n# changed dependency lock\n');run(['git','add','.'],cwd=local);run(['git','commit','-qm','dependency change'],cwd=local);run(['git','push','-q'],cwd=local)
     env.update(TEST_BUILD_ID='failed-build',TEST_FAIL_HEALTH='1')

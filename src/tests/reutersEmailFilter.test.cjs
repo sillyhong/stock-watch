@@ -85,6 +85,12 @@ const handler = loadTs('../pages/api/reuters/index.api.ts', {
     },
   },
   '@/services/reuters/reutersTranslator': { translateReutersTitlesByRegion: async (entries) => Object.fromEntries(Object.entries(entries).map(([region, items]) => [region, items.map((item) => entry(item.title, item.publishedAt))])) },
+  '@/services/reuters/reutersPersistence': { buildReutersExternalRecords: () => [] },
+  '@/services/taskDataStore': {
+    startTaskExecution: async () => 1,
+    finishTaskExecution: async () => {},
+    saveExternalDataRecords: async () => 0,
+  },
 }).default;
 
 async function execute(query = {}) {

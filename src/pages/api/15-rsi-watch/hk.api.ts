@@ -21,7 +21,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       HTask = cron.schedule('05 */15 9-16 * * 1-5', ()=>{
         fetchHKRSI({
           klt: EKLT['15M'],
-          currentDate: dayjs()
+          currentDate: dayjs(),
+          triggerType: 'scheduled',
         })
       }, {
         timezone: "Asia/Shanghai",
@@ -33,7 +34,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       HMorningTask = cron.schedule('05 25 9 * * 1-5', ()=>{
         fetchHKRSI({
           klt: EKLT['15M'],
-          currentDate: dayjs()
+          currentDate: dayjs(),
+          triggerType: 'scheduled',
         })
       }, {
         timezone: "Asia/Shanghai",
@@ -41,7 +43,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }); 
     }
     if(isImmediately) {
-      rsiData = await fetchHKRSI({ klt: EKLT['15M'], sendEmail: false})
+      rsiData = await fetchHKRSI({ klt: EKLT['15M'], sendEmail: false, triggerType: 'manual' })
     }
 
     res.status(200).json({ message: 'Cron job set to check HK RSI every 15 minutes.', data: rsiData });

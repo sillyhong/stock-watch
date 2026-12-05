@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 
 // 单只股票的请求失败时由数据获取层处理兜底，空信号不代表请求失败。
 const executeRSIWithFallback = (klt: EKLT, currentDate: dayjs.Dayjs) =>
-  fetchARSI({ reqType: EReqType.EASY_MONEY, klt, currentDate, sendEmail: true });
+  fetchARSI({ reqType: EReqType.EASY_MONEY, klt, currentDate, sendEmail: true, triggerType: 'scheduled' });
 
 let ATask: cron.ScheduledTask | null = null;
 let AMorningTask: cron.ScheduledTask | null = null;
@@ -45,7 +45,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }); 
     }
     if(isImmediately) {
-      rsiData = await fetchARSI({ reqType: EReqType.EASY_MONEY, klt: EKLT['15M'], sendEmail: false})
+      rsiData = await fetchARSI({ reqType: EReqType.EASY_MONEY, klt: EKLT['15M'], sendEmail: false, triggerType: 'manual' })
       // const rsiData2 = await fetchARSI({ reqType: EReqType.FU_TU, klt: EKLT['15M'], sendEmail: false})
     }
    

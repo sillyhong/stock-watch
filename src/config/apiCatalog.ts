@@ -90,7 +90,7 @@ function timerTask(input: {
     schedule: {
       label: input.scheduleLabel ?? intervalMeta[input.interval].schedule,
       cron: "接口内置",
-      timezone: "Asia/Shanghai",
+      timezone: input.market === "US" ? "America/New_York" : "Asia/Shanghai",
     },
     capabilities: {
       immediate: input.immediate ?? true,
@@ -123,6 +123,11 @@ function marketTimerTasks(input: {
       feature: input.feature,
       endpoint: input.route.replace(":market", meta.path),
       purpose: `${meta.label}${input.purpose}`,
+      scheduleLabel: market === "US" && input.interval === "30M"
+        ? "美东核心盘；2026-12-06 21:00 ET起23/5，每30分钟"
+        : market === "US" && input.interval === "60M"
+          ? "美东23/5时段（2026-12-06 21:00 ET起），每小时"
+          : undefined,
       immediate: input.immediate,
     });
   });
@@ -131,13 +136,13 @@ function marketTimerTasks(input: {
 const mainTrendDefinitions = [
   { market: "A" as const, interval: "DAY" as const, path: "day", configKey: "A_DAY_MAIN_TREND", scheduleLabel: "工作日 · 02:00" },
   { market: "HK" as const, interval: "DAY" as const, path: "day", configKey: "HK_DAY_MAIN_TREND", scheduleLabel: "工作日 · 02:20" },
-  { market: "US" as const, interval: "DAY" as const, path: "day", configKey: "US_DAY_MAIN_TREND", scheduleLabel: "工作日 · 02:40" },
+  { market: "US" as const, interval: "DAY" as const, path: "day", configKey: "US_DAY_MAIN_TREND", scheduleLabel: "美东工作日 · 13:40 ET" },
   { market: "A" as const, interval: "60M" as const, path: "60m", configKey: "A_MIN_60_MAIN_TREND", scheduleLabel: "工作日 · 03:00" },
   { market: "HK" as const, interval: "60M" as const, path: "60m", configKey: "HK_MIN_60_MAIN_TREND", scheduleLabel: "工作日 · 03:20" },
-  { market: "US" as const, interval: "60M" as const, path: "60m", configKey: "US_MIN_60_MAIN_TREND", scheduleLabel: "工作日 · 03:40" },
+  { market: "US" as const, interval: "60M" as const, path: "60m", configKey: "US_MIN_60_MAIN_TREND", scheduleLabel: "美东工作日 · 14:40 ET" },
   { market: "A" as const, interval: "30M" as const, path: "30m", configKey: "A_MIN_30_MAIN_TREND", scheduleLabel: "工作日 · 04:00" },
   { market: "HK" as const, interval: "30M" as const, path: "30m", configKey: "HK_MIN_30_MAIN_TREND", scheduleLabel: "工作日 · 04:20" },
-  { market: "US" as const, interval: "30M" as const, path: "30m", configKey: "US_MIN_30_MAIN_TREND", scheduleLabel: "工作日 · 04:40" },
+  { market: "US" as const, interval: "30M" as const, path: "30m", configKey: "US_MIN_30_MAIN_TREND", scheduleLabel: "美东工作日 · 15:40 ET" },
 ] as const;
 
 function mainTrendTasks(): ApiTaskDefinition[] {
@@ -191,7 +196,7 @@ export const apiCatalog: ApiTaskDefinition[] = [
     feature: "RSI",
     route: "/api/60-rsi-watch/:market",
     purpose: "监控 RSI 信号并执行数据抓取。",
-    markets: ["A"],
+    markets: ["A", "US"],
   }),
   ...marketTimerTasks({
     prefix: "day-rsi-watch",

@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS `rsi_recommendations` (
 CREATE TABLE IF NOT EXISTS `scheduler_logs` (
     `id` INTEGER NOT NULL AUTO_INCREMENT,
     `job_name` VARCHAR(100) NOT NULL COMMENT '定时任务名称',
-    `job_type` ENUM('DAY_RSI_WATCH', 'BACKTREND_15RSI') NOT NULL COMMENT '任务类型',
+    `job_type` ENUM('DAY_RSI_WATCH', 'BACKTREND_15RSI', 'BACKTREND_30RSI', 'BACKTREND_60RSI') NOT NULL COMMENT '任务类型',
     `market_type` ENUM('A', 'HK', 'US', 'ALL') NOT NULL COMMENT '市场类型',
     `api_path` VARCHAR(200) NOT NULL COMMENT 'API路径',
     `cron_expression` VARCHAR(50) NOT NULL COMMENT 'Cron表达式',
@@ -325,4 +325,4 @@ ORDER BY d.timestamp DESC;
 --    LIMIT 5;
 -- 
 -- 🚀 数据库已就绪，可以开始使用RSI分析系统！
--- ==================================================================== 
+-- ====================================================================

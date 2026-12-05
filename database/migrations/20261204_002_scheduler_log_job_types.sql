@@ -1,0 +1,35 @@
+CREATE TABLE IF NOT EXISTS scheduler_logs (
+  id INTEGER NOT NULL AUTO_INCREMENT,
+  job_name VARCHAR(100) NOT NULL,
+  job_type ENUM('DAY_RSI_WATCH', 'BACKTREND_15RSI', 'BACKTREND_30RSI', 'BACKTREND_60RSI') NOT NULL,
+  market_type ENUM('A', 'HK', 'US', 'ALL') NOT NULL,
+  api_path VARCHAR(200) NOT NULL,
+  cron_expression VARCHAR(50) NOT NULL,
+  start_time DATETIME NOT NULL,
+  end_time DATETIME NULL,
+  duration_ms INTEGER NULL,
+  status ENUM('RUNNING', 'SUCCESS', 'FAILED', 'TIMEOUT') NOT NULL DEFAULT 'RUNNING',
+  success BOOLEAN NOT NULL DEFAULT FALSE,
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  max_retries INTEGER NOT NULL DEFAULT 3,
+  error_message TEXT NULL,
+  data_count INTEGER NULL,
+  execution_details JSON NULL,
+  next_run_time DATETIME NULL,
+  is_manual BOOLEAN NOT NULL DEFAULT FALSE,
+  triggered_by VARCHAR(50) NULL,
+  environment VARCHAR(20) NOT NULL DEFAULT 'production',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_job_type_market_start_time (job_type, market_type, start_time),
+  KEY idx_status_success_retry (status, success, retry_count),
+  KEY idx_job_name_start_time (job_name, start_time),
+  KEY idx_start_time (start_time),
+  KEY idx_next_run_time (next_run_time),
+  KEY idx_failed_retry_lookup (success, retry_count, max_retries),
+  KEY idx_api_path (api_path)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+ALTER TABLE scheduler_logs
+  MODIFY COLUMN job_type ENUM('DAY_RSI_WATCH', 'BACKTREND_15RSI', 'BACKTREND_30RSI', 'BACKTREND_60RSI') NOT NULL;

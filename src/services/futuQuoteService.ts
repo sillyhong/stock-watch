@@ -1,6 +1,7 @@
 import axios from 'axios';
 import dayjs from 'dayjs';
 import { fetchFutuWebKlines } from './futuWebQuoteService';
+import { shouldRequestUSAllSessions } from './usMarketSchedule';
 
 type Bar = { time_key?: number; date?: number; open?: number; close?: number; high?: number; low?: number; volume?: number; turnover?: number; last_close?: number; change_rate?: number; turnover_rate?: number; name?: string; sc_name?: string };
 type Payload = { ret_code?: number; ret_msg?: string; data?: { kline_list?: Bar[]; next_time?: number }; pagination?: { has_more?: boolean; next_page_token?: string } };
@@ -18,7 +19,7 @@ export function futuFallbackEnabled(): boolean {
 }
 
 export function eastmoneyToFutuSymbol(secid: string): string {
-  const match = /^(0|1|105|106|116)\.([A-Za-z0-9.-]+)$/.exec(secid);
+  const match = /^(0|1|105|106|107|116)\.([A-Za-z0-9.-]+)$/.exec(secid);
   if (!match) throw new Error(`不支持的东方财富股票代码: ${secid}`);
   const [, market, code] = match;
   if ((market === '0' || market === '1') && !/^\d{6}$/.test(code)) throw new Error(`无效的 A 股代码: ${secid}`);
@@ -59,7 +60,7 @@ async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
 function formatTime(bar: Bar, market: number, klt: number): string {
   if (klt >= 101 && /^\d{8}$/.test(String(bar.date))) return String(bar.date).replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
   if (!Number.isFinite(bar.time_key)) throw new Error('富途 K 线缺少时间');
-  const zone = market === 105 || market === 106 ? 'America/New_York' : 'Asia/Shanghai';
+  const zone = market === 105 || market === 106 || market === 107 ? 'America/New_York' : 'Asia/Shanghai';
   const parts = new Intl.DateTimeFormat('en-GB', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(bar.time_key as number));
   const get = (type: string) => parts.find((part) => part.type === type)?.value;
   return `${get('year')}-${get('month')}-${get('day')}${klt >= 101 ? '' : ` ${get('hour')}:${get('minute')}`}`;
@@ -79,7 +80,9 @@ async function fetchFutuOpenApiKlines(secid: string, klt: number, options: { sta
   const market = Number(secid.split('.')[0]);
   const intraday = klt < 101;
   const end = intraday ? dayjs(options.end).add(1, 'day').format('YYYY-MM-DD') : options.end;
-  const query = new URLSearchParams({ start: options.start, end, ktype: String(type), autype: String(options.adjustment ?? 1), num: '370', extended_time: '0' });
+  const query = new URLSearchParams({ start: options.start, end, ktype: String(type), autype: String(options.adjustment ?? 1), num: '370' });
+  if (shouldRequestUSAllSessions(market, klt)) query.set('session', 'ALL');
+  else query.set('extended_time', '0');
   const bars: Bar[] = [];
   const cursors = new Set<string>();
   for (let page = 0; page < 30; page++) {

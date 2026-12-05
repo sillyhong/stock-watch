@@ -12,8 +12,9 @@ import { IFutuStockInfo, IFutuApiResponse } from "../interface/futu";
 
 // ================================= 常量定义 =================================
 
-/** 数据库存储开关：控制是否将RSI数据保存到数据库，默认关闭以减少数据库负载 */
-export const ENABLE_DATABASE_STORAGE = process.env.ENABLE_DATABASE_STORAGE === 'true';
+/** Persist task data by default in production; local development remains opt-in. */
+export const ENABLE_DATABASE_STORAGE = process.env.ENABLE_DATABASE_STORAGE === 'true' ||
+  (process.env.NODE_ENV === 'production' && process.env.ENABLE_DATABASE_STORAGE !== 'false');
 
 /** 高级功能开关：控制是否启用MA55价格比较和MACD金叉检测等高级功能 */
 export const ENABLE_ADVANCED_FEATURES = true//process.env.ENABLE_ADVANCED_FEATURES === 'true';
@@ -66,8 +67,9 @@ export const MarketOpenSetting = {
   marketCloseHour: '16:00',
  },
  [EStockType.US]: {
-  marketOpenHour: '22:30',  // 这个值现在动态计算，保留作为默认值
-  marketCloseHour: '05:00', // 更新为非夏令时的收盘时间作为默认值
+  // 美股常规核心盘（09:30-16:00 ET）的北京时间冬令时默认值；不包含23/5隔夜盘。
+  marketOpenHour: '22:30',
+  marketCloseHour: '05:00',
  },
 } 
 
@@ -259,7 +261,8 @@ export const isDST = (date: dayjs.Dayjs = dayjs()): boolean => {
 };
 
 /**
- * 获取美股当前的开盘收盘时间（北京时间）
+ * 获取美股常规核心盘（09:30-16:00 ET）的开盘收盘时间（北京时间）。
+ * 23/5新增隔夜交易时段不属于当前 RSI/主涨段指标的监控范围。
  * @param date 要判断的日期，默认为当前日期
  * @returns 开盘收盘时间配置
  */
@@ -385,6 +388,7 @@ export const processFutuData = (
   eastmoneyData: unknown,
   stockLists: (string | IFutuStockInfo)[],
   requestedStockInfo?: IFutuStockInfo,
+  stockType?: EStockType,
 ): IStockData => {
   const responseStockId = (eastmoneyData as IFutuApiResponse)?.data?.stockId;
   const responseStock = stockLists.find((stockItem): stockItem is IFutuStockInfo =>
@@ -399,45 +403,74 @@ export const processFutuData = (
     throw new Error(`未找到对应股票信息: requestedStockId=${requestedStockInfo?.stockId}, responseStockId=${responseStockId}`);
   }
   
-  // 过滤并格式化K线数据：只保留交易时间内的数据，且分钟为0,15,30,45
-  const klines = ((eastmoneyData as IFutuApiResponse)?.data?.list || [])
-    .filter((item) => {
-      // 时间戳可能是秒或毫秒格式，统一转换为毫秒
-      const timestamp = String(item.time).length === 10 ? item.time * 1000 : item.time;
-      const hour = dayjs(timestamp).hour();
-      const minute = dayjs(timestamp).minute();
-      
-      // 交易时间过滤：9:30-15:00
-      if (hour < 9 || hour > 15) return false;
-      if (hour === 9 && minute < 30) return false;
-      if (hour === 15 && minute > 0) return false;
-      
-      // 分钟过滤：只保留整点分钟数据
-      return [0, 15, 30, 45].includes(minute);
+  type FutuRawBar = {
+    time?: unknown; k?: unknown; open?: unknown; o?: unknown; cc_price?: unknown; c?: unknown; close?: unknown;
+    high?: unknown; h?: unknown; low?: unknown; l?: unknown; volume?: unknown; v?: unknown;
+    turnover?: unknown; t?: unknown; amplitude?: unknown; change?: unknown; lc?: unknown; ratio?: unknown; r?: unknown;
+    turnoverRate?: unknown;
+  };
+  const stockCode = targetStock.stockCode.trim();
+  const explicitMarket = /^(0|1|105|106|107|116)\./.exec(stockCode)?.[1];
+  const inferredMarket = explicitMarket
+    ? Number(explicitMarket)
+    : stockType === EStockType.HK
+      ? 116
+      : stockType === EStockType.US
+        ? 105
+        : /^[569]/.test(stockCode)
+          ? 1
+          : 0;
+  const normalizedPayload = (eastmoneyData as IFutuApiResponse)?.data;
+  if (Array.isArray(normalizedPayload?.klines)) {
+    return {
+      code: stockCode.replace(/^(0|1|105|106|107|116)\./, ''),
+      market: Number(normalizedPayload.market ?? inferredMarket),
+      name: String(normalizedPayload.name ?? targetStock.name),
+      decimal: normalizedPayload.decimal ?? 2,
+      dktotal: normalizedPayload.dktotal ?? 3730,
+      preKPrice: normalizedPayload.preKPrice ?? 0,
+      klines: normalizedPayload.klines,
+    };
+  }
+  const rawList = (eastmoneyData as IFutuApiResponse)?.data?.list as unknown;
+  const validBars = Array.isArray(rawList)
+    ? rawList.filter((item): item is FutuRawBar => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+      const bar = item as FutuRawBar;
+      const rawTime = bar.time ?? bar.k;
+      if (rawTime === null || rawTime === undefined || rawTime === '') return false;
+      const time = Number(rawTime);
+      if (!Number.isFinite(time) || time <= 0) return false;
+      const timestamp = String(rawTime).length === 10 ? time * 1000 : time;
+      return dayjs(timestamp).isValid();
     })
-    .map((item) => {
-      // 转换为东方财富格式的K线数据字符串
-      const timestamp = String(item.time).length === 10 ? item.time * 1000 : item.time;
-      const timeStr = dayjs(timestamp).format('YYYY-MM-DD HH:mm');
-      
-      return [
-        timeStr,
-        item.open,
-        item.cc_price, 
-        item.high,
-        item.low,
-        item.volume,
-        item.turnover,
-        item.amplitude,
-        item.change,
-        item.ratio,
-        item.turnoverRate
-      ].join(',');
-    });
+    : [];
+
+  // The provider response already reflects its requested market and period. Do not
+  // apply the former A-share 15-minute session filter to other markets/intervals.
+  const klines = validBars.map((item) => {
+    const rawTime = item.time ?? item.k;
+    const numericTime = Number(rawTime);
+    const timestamp = String(rawTime).length === 10 ? numericTime * 1000 : numericTime;
+    const timeStr = dayjs(timestamp).format('YYYY-MM-DD HH:mm');
+    return [
+      timeStr,
+      item.open ?? item.o ?? '',
+      item.cc_price ?? item.c ?? item.close ?? '',
+      item.high ?? item.h ?? '',
+      item.low ?? item.l ?? '',
+      item.volume ?? item.v ?? '',
+      item.turnover ?? item.t ?? '',
+      item.amplitude ?? '',
+      item.change ?? item.lc ?? '',
+      item.ratio ?? item.r ?? '',
+      item.turnoverRate ?? '',
+    ].join(',');
+  });
 
   return {
-    code: targetStock.stockCode,
-    market: 4,
+    code: stockCode.replace(/^(0|1|105|106|107|116)\./, ''),
+    market: inferredMarket,
     name: targetStock.name,
     decimal: 2,
     dktotal: 3730,

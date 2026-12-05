@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
 
 // 单只股票的请求失败时由数据获取层处理兜底，空信号不代表请求失败。
 const executeRSIWithFallback = (klt: EKLT, currentDate: dayjs.Dayjs, onRequestStats: (stats: IRequestStats) => void) =>
-  fetchARSI({ reqType: EReqType.EASY_MONEY, klt, currentDate, sendEmail: true, onRequestStats });
+  fetchARSI({ reqType: EReqType.EASY_MONEY, klt, currentDate, sendEmail: true, onRequestStats, triggerType: 'scheduled' });
 
 let ATask: cron.ScheduledTask | null = null;
 let AMorningTask: cron.ScheduledTask | null = null;
@@ -52,7 +52,7 @@ function startBackgroundImmediate(): boolean {
   void (async () => {
     let requestStats: IRequestStats | undefined;
     try {
-      const data = await fetchARSI({ reqType: EReqType.EASY_MONEY, klt: EKLT['30M'], sendEmail: false, onRequestStats: (stats) => { requestStats = stats; } });
+      const data = await fetchARSI({ reqType: EReqType.EASY_MONEY, klt: EKLT['30M'], sendEmail: false, onRequestStats: (stats) => { requestStats = stats; }, triggerType: 'manual' });
       let resultSaved = true;
       try { await saveManualRsiResult(taskId, data); } catch { resultSaved = false; console.error("[30-rsi-watch:a] 无法保存手动结果。"); }
       void appendSchedulerHistory({ taskId, action: "manual-run", outcome: requestStats?.failed ? "partial" : "success", durationMs: Date.now() - startedAt, ...(requestStats ? { requestStats } : {}), ...(!resultSaved ? { reason: "行情已处理，但结果保存失败，请检查服务端日志" } : {}) });
@@ -102,7 +102,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(202).json({ accepted: true, message: '任务已在后台启动，不发送邮件；请在任务历史中查看结果。' });
     }
     if(isImmediately) {
-       rsiData = await fetchARSI({ reqType: EReqType.EASY_MONEY, klt: EKLT['30M'], sendEmail: false})
+       rsiData = await fetchARSI({ reqType: EReqType.EASY_MONEY, klt: EKLT['30M'], sendEmail: false, triggerType: 'manual' })
       // const rsiData2 = await fetchARSI({ reqType: EReqType.FU_TU, klt: EKLT['30M'], sendEmail: false})
     }
 
