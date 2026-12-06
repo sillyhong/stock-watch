@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import dayjs, { Dayjs } from 'dayjs';
 import {
-  Alert, Button, Card, DatePicker, Drawer, Empty, Input, Modal, Pagination, Row, Col,
+  Alert, Button, Card, DatePicker, Drawer, Empty, Input, Modal, Pagination,
   Select, Space, Statistic, Table, Tabs, Tag, Typography, message,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -30,10 +30,48 @@ type DataView = DataCenterView;
 type Filters = DataCenterFilters;
 type PageResult = { rows: RowData[]; pagination: { page: number; limit: number; total: number; totalPages: number } };
 type OverviewResult = {
-  totals: { executions: number; stockResults: number; klines: number; externalRecords: number };
+  totals: { executions: number; stockResults: number; klines: number; researchRecords: number; newsRecords: number };
   lastSevenDays: Record<string, number>;
   recentRuns: RowData[];
 };
+
+type MobileField = { label: string; value: React.ReactNode };
+
+function MobileRecordCard({
+  title,
+  subtitle,
+  summary,
+  fields,
+  actions,
+}: {
+  title: React.ReactNode;
+  subtitle?: React.ReactNode;
+  summary: React.ReactNode;
+  fields: MobileField[];
+  actions?: React.ReactNode;
+}) {
+  return (
+    <details className={styles.mobileRecord}>
+      <summary className={styles.mobileRecordSummary}>
+        <span className={styles.mobileRecordHeading}>
+          <strong>{title}</strong>
+          {subtitle && <span className={styles.mobileRecordSubtitle}>{subtitle}</span>}
+          <span className={styles.mobileRecordBadges}>{summary}</span>
+        </span>
+        <span className={styles.expandLabel}>详情 <span aria-hidden="true">⌄</span></span>
+      </summary>
+      <dl className={styles.mobileRecordFields}>
+        {fields.map(({ label, value }) => (
+          <div key={label} className={styles.mobileRecordField}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {actions && <div className={styles.mobileRecordActions}>{actions}</div>}
+    </details>
+  );
+}
 
 const intervalOptions = [
   { value: '5M', label: '5 分钟' }, { value: '15M', label: '15 分钟' },
@@ -369,13 +407,114 @@ export default function RSIDashboard() {
       : view === 'research' ? researchColumns
         : newsColumns;
 
+  function renderMobileCards(rows: RowData[], kind: 'stocks' | 'executions' | 'research' | 'news' | 'klines') {
+    const display = (value: unknown) => value === null || value === undefined || value === '' ? '-' : String(value);
+    return (
+      <div className={styles.mobileCards}>
+        {rows.map((row, index) => {
+          const key = String(row.id ?? `${kind}-${index}`);
+          if (kind === 'stocks') {
+            const signal = row.signal ? <Tag color="gold">{String(row.signal)}</Tag> : <Tag>未命中</Tag>;
+            return <MobileRecordCard key={key}
+              title={display(row.stock_name)}
+              subtitle={`${display(row.stock_code)} · ${display(row.task_id)}`}
+              summary={<>{signal}<Tag color="cyan">{display(row.price)}</Tag></>}
+              fields={[
+                { label: '市场 / 周期', value: `${display(row.market_type)} · ${display(row.interval_code)}` },
+                { label: '任务', value: display(row.task_id) },
+                { label: '分类快照', value: Array.isArray(row.pool_categories) ? row.pool_categories.join('、') : '-' },
+                { label: '最新价', value: display(row.price) },
+                { label: '信号状态', value: row.source_status === 'ANALYSIS_FAILED' ? <Tag color="error">分析失败</Tag> : row.source_status === 'ANALYSIS_PARTIAL' ? <Tag color="warning">指标不全</Tag> : signal },
+                { label: '数据源', value: display(row.source_provider) },
+                { label: '创建时间', value: formatDate(row.created_at) },
+              ]}
+              actions={<><Button size="small" onClick={() => setDetail(row)}>指标明细</Button><Button size="small" type="primary" onClick={() => { void showKlines(row); }}>查看 K 线</Button></>}
+            />;
+          }
+          if (kind === 'executions') {
+            return <MobileRecordCard key={key}
+              title={display(row.task_id)}
+              subtitle={`${formatDate(row.started_at)} · ${display(row.trigger_type)}`}
+              summary={<><Tag color={statusColor(row.status)}>{display(row.status)}</Tag><Tag>{display(row.market_type)} · {display(row.interval_code)}</Tag></>}
+              fields={[
+                { label: '任务类型', value: display(row.task_type) },
+                { label: '市场 / 周期', value: `${display(row.market_type)} · ${display(row.interval_code)}` },
+                { label: '触发方式', value: display(row.trigger_type) },
+                { label: '股票处理', value: `${row.success_count ?? 0} 成功 / ${row.failure_count ?? 0} 失败 / ${row.requested_count ?? 0} 请求` },
+                { label: '结果 / 邮件', value: `${row.result_count ?? 0} 条 · ${row.email_sent ? '已发送' : '未发送'}` },
+                { label: '开始时间', value: formatDate(row.started_at) },
+                { label: '耗时', value: row.duration_ms == null ? '-' : `${row.duration_ms} ms` },
+                { label: '错误摘要', value: row.error_summary ? <Typography.Text type="danger">{String(row.error_summary)}</Typography.Text> : '-' },
+              ]}
+              actions={<Button size="small" onClick={() => setDetail(row)}>查看执行详情</Button>}
+            />;
+          }
+          if (kind === 'research') {
+            const payload = recordPayload(row);
+            const institution = String(payload.securities || payload.companyName || '-');
+            return <MobileRecordCard key={key}
+              title={display(row.title)}
+              subtitle={institution}
+              summary={<><Tag color="cyan">{externalCategoryLabels[String(row.category)] || display(row.category)}</Tag><Typography.Text type="secondary">{formatDate(row.published_at)}</Typography.Text></>}
+              fields={[
+                { label: '机构', value: institution },
+                { label: '研报分类', value: externalCategoryLabels[String(row.category)] || display(row.category) },
+                { label: '研报类型 / 行业', value: [payload.reportType, payload.industry].filter(Boolean).map(String).join(' · ') || '-' },
+                { label: '覆盖标的', value: [payload.stockName || payload.companyName, payload.stockCode || payload.companycode].filter(Boolean).map(String).join(' · ') || '-' },
+                { label: '发布时间', value: formatDate(row.published_at) },
+                { label: '首次入库', value: formatDate(row.created_at) },
+              ]}
+              actions={<Button size="small" onClick={() => setDetail(row)}>查看研报详情</Button>}
+            />;
+          }
+          if (kind === 'news') {
+            const payload = recordPayload(row);
+            const originalTitle = display(row.title);
+            const translatedTitle = String(payload.translatedTitle || '').trim();
+            const url = typeof payload.url === 'string' ? payload.url : '';
+            return <MobileRecordCard key={key}
+              title={translatedTitle || originalTitle}
+              subtitle={translatedTitle && translatedTitle !== originalTitle ? originalTitle : undefined}
+              summary={<><Tag color="blue">{externalCategoryLabels[String(row.category)] || display(row.category)}</Tag><Typography.Text type="secondary">{formatDate(row.published_at)}</Typography.Text></>}
+              fields={[
+                { label: '地区', value: externalCategoryLabels[String(row.category)] || display(row.category) },
+                { label: '新闻标题', value: originalTitle },
+                { label: '发布时间', value: formatDate(row.published_at) },
+                { label: '首次入库', value: formatDate(row.created_at) },
+                { label: '原文链接', value: url ? <a href={url} target="_blank" rel="noreferrer">打开 Reuters 原文</a> : '-' },
+              ]}
+              actions={<><Button size="small" onClick={() => setDetail(row)}>查看新闻详情</Button>{url && <Button size="small" href={url} target="_blank" rel="noreferrer">打开原文</Button>}</>}
+            />;
+          }
+          const time = executionKlineValue(row, 'bar_time');
+          const hasExecutionSnapshot = Boolean(row.execution_bar);
+          const snapshotLabel = hasExecutionSnapshot ? '本次执行' : klineAssociationMode === 'legacy-estimated' ? '估算关联' : '当前投影';
+          return <MobileRecordCard key={key}
+            title={formatDate(time)}
+            subtitle={`${display(selectedStock?.stock_name)} · ${display(selectedStock?.stock_code)}`}
+            summary={<><Tag color="cyan">收 {display(executionKlineValue(row, 'close_price'))}</Tag><Tag color={hasExecutionSnapshot ? 'success' : 'warning'}>{snapshotLabel}</Tag></>}
+            fields={[
+              { label: '开 / 高', value: `${display(executionKlineValue(row, 'open_price'))} / ${display(executionKlineValue(row, 'high_price'))}` },
+              { label: '低 / 收', value: `${display(executionKlineValue(row, 'low_price'))} / ${display(executionKlineValue(row, 'close_price'))}` },
+              { label: '成交量', value: display(executionKlineValue(row, 'volume')) },
+              { label: '成交额', value: display(executionKlineValue(row, 'amount')) },
+              { label: '快照状态', value: snapshotLabel },
+              { label: '行情来源', value: display(executionKlineValue(row, 'source_provider')) },
+            ]}
+            actions={row.execution_raw_bar ? <Button size="small" onClick={() => setDetail({ ...row, raw_bar: row.execution_raw_bar })}>查看原始行情</Button> : <Typography.Text type="secondary">无原始行情快照</Typography.Text>}
+          />;
+        })}
+      </div>
+    );
+  }
+
   return (
     <main className={styles.page}>
       <header className={styles.hero}>
         <div>
           <Typography.Text className={styles.kicker}><DatabaseOutlined /> STOCK WATCH / DATA</Typography.Text>
           <Typography.Title level={2} className={styles.title}>数据中心</Typography.Title>
-          <Typography.Paragraph className={styles.subtitle}>跨市场行情、指标结果、任务执行与外部研报的统一历史视图。</Typography.Paragraph>
+          <Typography.Paragraph className={styles.subtitle}>统一检索跨市场行情、指标结果、任务执行、研报与新闻。</Typography.Paragraph>
         </div>
         <Space wrap>
           <Button icon={<ReloadOutlined />} onClick={() => { if (view === 'overview') void loadOverview(); else setFiltersByView((current) => ({ ...current, [view]: { ...filters } })); }}>刷新</Button>
@@ -401,24 +540,32 @@ export default function RSIDashboard() {
         {view === 'overview' ? (
           <>
             {!overview && !loading ? <Empty description="暂无数据" /> : <>
-              <Row gutter={[14, 14]} className={styles.metrics}>
-                <Col xs={12} lg={6}><Card className={styles.metricCard}><Statistic title="任务执行" value={overview?.totals.executions ?? 0} /></Card></Col>
-                <Col xs={12} lg={6}><Card className={styles.metricCard}><Statistic title="逐股分析结果" value={overview?.totals.stockResults ?? 0} /></Card></Col>
-                <Col xs={12} lg={6}><Card className={styles.metricCard}><Statistic title="去重 K 线" value={overview?.totals.klines ?? 0} /></Card></Col>
-                <Col xs={12} lg={6}><Card className={styles.metricCard}><Statistic title="研报 / 新闻" value={overview?.totals.externalRecords ?? 0} /></Card></Col>
-              </Row>
+              <div className={styles.metricsGrid}>
+                <Card className={styles.metricCard}><Statistic title="任务执行" value={overview?.totals.executions ?? 0} /></Card>
+                <Card className={styles.metricCard}><Statistic title="逐股分析结果" value={overview?.totals.stockResults ?? 0} /></Card>
+                <Card className={styles.metricCard}><Statistic title="去重 K 线" value={overview?.totals.klines ?? 0} /></Card>
+                <button type="button" className={styles.metricLink} onClick={() => { setView('research'); setPage(1); }} aria-label="查看全部研报">
+                  <Card className={styles.metricCard}><Statistic title="研报" value={overview?.totals.researchRecords ?? 0} /><span className={styles.metricHint}>查看研报 →</span></Card>
+                </button>
+                <button type="button" className={styles.metricLink} onClick={() => { setView('news'); setPage(1); }} aria-label="查看全部新闻">
+                  <Card className={styles.metricCard}><Statistic title="新闻" value={overview?.totals.newsRecords ?? 0} /><span className={styles.metricHint}>查看新闻 →</span></Card>
+                </button>
+              </div>
               <div className={styles.sectionHeading}><div><Typography.Title level={4}>最近执行</Typography.Title><Typography.Text type="secondary">近 7 天状态汇总与最新任务活动</Typography.Text></div></div>
               <Space wrap className={styles.statusStrip}>
                 {Object.entries(overview?.lastSevenDays ?? {}).map(([status, count]) => <Tag key={status} color={statusColor(status)}>{status} · {count}</Tag>)}
               </Space>
-              <Table<RowData>
-                rowKey="id"
-                loading={loading}
-                pagination={false}
-                scroll={{ x: 950 }}
-                dataSource={overview?.recentRuns ?? []}
-                columns={executionColumns.filter((column) => !('key' in column && column.key === 'detail')).slice(0, 8)}
-              />
+              <div className={styles.desktopTable}>
+                <Table<RowData>
+                  rowKey="id"
+                  loading={loading}
+                  pagination={false}
+                  scroll={{ x: 950 }}
+                  dataSource={overview?.recentRuns ?? []}
+                  columns={executionColumns.filter((column) => !('key' in column && column.key === 'detail')).slice(0, 8)}
+                />
+              </div>
+              {renderMobileCards(overview?.recentRuns ?? [], 'executions')}
             </>}
           </>
         ) : (
@@ -453,15 +600,18 @@ export default function RSIDashboard() {
                       : '点击执行记录可查看任务详情'}
               </Typography.Text>
             </div>
-            <Table<RowData>
-              rowKey="id"
-              loading={loading}
-              pagination={false}
-              scroll={{ x: 1350 }}
-              dataSource={tableData.rows}
-              columns={activeColumns}
-              locale={{ emptyText: <Empty description="没有符合条件的记录" /> }}
-            />
+            <div className={styles.desktopTable}>
+              <Table<RowData>
+                rowKey="id"
+                loading={loading}
+                pagination={false}
+                scroll={{ x: 1350 }}
+                dataSource={tableData.rows}
+                columns={activeColumns}
+                locale={{ emptyText: <Empty description="没有符合条件的记录" /> }}
+              />
+            </div>
+            {tableData.rows.length ? renderMobileCards(tableData.rows, view as 'stocks' | 'executions' | 'research' | 'news') : <div className={styles.mobileCards}><Empty description="没有符合条件的记录" /></div>}
             <div className={styles.pagination}><Pagination current={page} pageSize={25} total={tableData.pagination.total} showSizeChanger={false} onChange={setPage} /></div>
           </>
         )}
@@ -475,7 +625,10 @@ export default function RSIDashboard() {
         {klineAssociationMode === 'exact' && <Alert showIcon type="info" message={klines.some((row) => row.execution_bar)
           ? klines.every((row) => row.execution_bar) ? '表格展示本次执行的行情快照' : '本页部分行情缺少执行快照，已标记并回退当前标准行情'
           : '该执行没有行情快照，表格回退展示当前标准行情'} description="逐行状态列区分执行快照和当前投影；点击“原始行情”可查看供应商返回的完整 bar 数据。" />}
-        <Table<RowData> rowKey="id" loading={klinesLoading} dataSource={klines} columns={klineColumns} pagination={false} scroll={{ x: 700, y: 'calc(100vh - 180px)' }} />
+        <div className={styles.desktopTable}>
+          <Table<RowData> rowKey="id" loading={klinesLoading} dataSource={klines} columns={klineColumns} pagination={false} scroll={{ x: 700, y: 'calc(100vh - 180px)' }} />
+        </div>
+        {klines.length ? renderMobileCards(klines, 'klines') : klinesLoading ? <div className={styles.mobileCards}><Typography.Text type="secondary">正在加载 K 线…</Typography.Text></div> : <div className={styles.mobileCards}><Empty description="暂无 K 线" /></div>}
         {klinePagination.total > KLINE_PAGE_SIZE && <div className={styles.pagination}><Pagination current={klinePagination.page} pageSize={KLINE_PAGE_SIZE} total={klinePagination.total} showSizeChanger={false} onChange={(nextPage) => { if (selectedStock) void showKlines(selectedStock, nextPage, false); }} /></div>}
       </Drawer>
     </main>

@@ -188,11 +188,12 @@ function toCsv(rows: Array<Record<string, unknown>>): string {
 
 async function listView(req: NextApiRequest, view: string, page: number, limit: number, exportCsv: boolean) {
   if (view === 'overview') {
-    const [executionCount, stockCount, klineCount, externalCount, recentRuns, statusGroups] = await Promise.all([
+    const [executionCount, stockCount, klineCount, researchCount, newsCount, recentRuns, statusGroups] = await Promise.all([
       TaskExecution.count(),
       StockTaskResult.count(),
       StockKline.count(),
-      ExternalDataRecord.count(),
+      ExternalDataRecord.count({ where: { provider: 'BAOGAO' } }),
+      ExternalDataRecord.count({ where: { provider: 'REUTERS' } }),
       TaskExecution.findAll({ order: [['started_at', 'DESC']], limit: 8 }),
       sequelize.query<{ status: string; count: number }>(
         'SELECT status, COUNT(*) AS count FROM task_executions WHERE started_at >= DATE_SUB(NOW(), INTERVAL 7 DAY) GROUP BY status',
@@ -200,7 +201,7 @@ async function listView(req: NextApiRequest, view: string, page: number, limit: 
       ),
     ]);
     return {
-      totals: { executions: executionCount, stockResults: stockCount, klines: klineCount, externalRecords: externalCount },
+      totals: { executions: executionCount, stockResults: stockCount, klines: klineCount, researchRecords: researchCount, newsRecords: newsCount },
       lastSevenDays: Object.fromEntries(statusGroups.map((row) => [row.status, Number(row.count)])),
       recentRuns,
     };
