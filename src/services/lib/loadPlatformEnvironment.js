@@ -25,6 +25,13 @@ const CONFIG_KEYS = new Set([
   'FUTU_REFRESH_TOKEN',
   'FUTU_ACCESS_TOKEN',
 ]);
+const DATABASE_CONFIG_KEYS = new Set([
+  'MYSQL_HOST',
+  'MYSQL_PORT',
+  'MYSQL_DATABASE',
+  'MYSQL_USER',
+  'MYSQL_PASSWORD',
+]);
 
 function parseValue(raw, file, lineNumber) {
   const value = raw.trim();
@@ -47,21 +54,51 @@ function parseValue(raw, file, lineNumber) {
   return value.replace(/\s+#.*$/, '').trimEnd();
 }
 
-function loadPlatformEnvironment(projectRoot = process.cwd()) {
-  const environment = process.env.NODE_ENV === 'production' ? 'production' : 'development';
+function loadEnvironmentFile(projectRoot, environment, options = {}) {
   const file = path.join(projectRoot, 'config', `.env.${environment}.local`);
+  const allowedKeys = options.allowedKeys || CONFIG_KEYS;
   let content;
   try {
     content = fs.readFileSync(file, 'utf8');
   } catch (error) {
-    if (error.code === 'ENOENT') return;
+    if (error.code === 'ENOENT' && !options.required) return new Set();
+    if (error.code === 'ENOENT') throw new Error(`Required environment file not found: ${file}`);
     throw error;
   }
 
+  const shouldLoad = options.shouldLoad || ((key) => process.env[key] === undefined);
+  const loadedKeys = new Set();
   for (const [index, line] of content.replace(/^\uFEFF/, '').split(/\r?\n/).entries()) {
     const match = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
-    if (!match || !CONFIG_KEYS.has(match[1]) || process.env[match[1]] !== undefined) continue;
+    if (!match || !allowedKeys.has(match[1]) || !shouldLoad(match[1])) continue;
     process.env[match[1]] = parseValue(match[2], file, index + 1);
+    loadedKeys.add(match[1]);
+  }
+  return loadedKeys;
+}
+
+function loadPlatformEnvironment(projectRoot = process.cwd()) {
+  const isProduction = process.env.NODE_ENV === 'production';
+  const originalDatabaseEnvironment = new Set(
+    [...DATABASE_CONFIG_KEYS].filter((key) => process.env[key] !== undefined),
+  );
+  const environment = isProduction ? 'production' : 'development';
+  loadEnvironmentFile(projectRoot, environment, {
+    shouldLoad: (key) => process.env[key] === undefined,
+  });
+
+  if (!isProduction && process.env.STOCK_WATCH_DB_ENV === 'production') {
+    const loadedProductionDatabaseKeys = loadEnvironmentFile(projectRoot, 'production', {
+      allowedKeys: DATABASE_CONFIG_KEYS,
+      required: true,
+      shouldLoad: (key) => !originalDatabaseEnvironment.has(key),
+    });
+    const missingKeys = ['MYSQL_HOST', 'MYSQL_DATABASE', 'MYSQL_USER'].filter(
+      (key) => !originalDatabaseEnvironment.has(key) && !loadedProductionDatabaseKeys.has(key),
+    );
+    if (missingKeys.length) {
+      throw new Error(`Production database configuration is missing: ${missingKeys.join(', ')}`);
+    }
   }
 }
 

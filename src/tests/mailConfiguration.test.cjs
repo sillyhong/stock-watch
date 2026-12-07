@@ -60,6 +60,45 @@ test('server environment file loads private mail values and preserves explicit o
   }
 });
 
+test('development with production database config overrides only MySQL settings', () => {
+  const os = require('node:os');
+  const { loadPlatformEnvironment } = require('../services/lib/loadPlatformEnvironment');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stock-production-db-config-'));
+  const keys = [
+    'NODE_ENV', 'STOCK_WATCH_DB_ENV', 'MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_DATABASE', 'MYSQL_USER', 'MYSQL_PASSWORD',
+    'STOCK_SMTP_SERVICE', 'STOCK_SMTP_USER', 'STOCK_SMTP_PASSWORD',
+  ];
+  const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  try {
+    fs.mkdirSync(path.join(root, 'config'));
+    fs.writeFileSync(path.join(root, 'config', '.env.development.local'), [
+      'MYSQL_HOST=development-db', 'MYSQL_PORT=3306', 'MYSQL_DATABASE=stock_dev', 'MYSQL_USER=dev-user', 'MYSQL_PASSWORD=dev-password',
+      'STOCK_SMTP_SERVICE=development-mail', 'STOCK_SMTP_USER=development-user', 'STOCK_SMTP_PASSWORD=development-password',
+    ].join('\n'));
+    fs.writeFileSync(path.join(root, 'config', '.env.production.local'), [
+      'MYSQL_HOST=production-db', 'MYSQL_PORT=3307', 'MYSQL_DATABASE=stock_prod', 'MYSQL_USER=prod-user', 'MYSQL_PASSWORD=prod-password',
+      'STOCK_SMTP_SERVICE=production-mail', 'STOCK_SMTP_USER=production-user', 'STOCK_SMTP_PASSWORD=production-password',
+    ].join('\n'));
+    for (const key of keys) delete process.env[key];
+    process.env.NODE_ENV = 'development';
+    process.env.STOCK_WATCH_DB_ENV = 'production';
+
+    loadPlatformEnvironment(root);
+
+    assert.equal(process.env.MYSQL_HOST, 'production-db');
+    assert.equal(process.env.MYSQL_PORT, '3307');
+    assert.equal(process.env.MYSQL_DATABASE, 'stock_prod');
+    assert.equal(process.env.MYSQL_USER, 'prod-user');
+    assert.equal(process.env.MYSQL_PASSWORD, 'prod-password');
+    assert.equal(process.env.STOCK_SMTP_SERVICE, 'development-mail');
+    assert.equal(process.env.STOCK_SMTP_USER, 'development-user');
+    assert.equal(process.env.STOCK_SMTP_PASSWORD, 'development-password');
+  } finally {
+    for (const key of keys) if (original[key] === undefined) delete process.env[key]; else process.env[key] = original[key];
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 
 test('SMTP errors never expose addresses or credentials in messages, stack or attached properties', () => {
   const input = Object.assign(new Error('recipient@example.invalid fixture-secret'), { code: 'EAUTH', response: 'recipient@example.invalid fixture-secret' });

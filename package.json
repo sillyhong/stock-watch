@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "next dev -p 3008",
+    "dev:production": "STOCK_WATCH_DB_ENV=production next dev -p 3008",
     "build": "next build",
     "start": "next start -p 3008",
     "deploy": "node scripts/deploy.js",

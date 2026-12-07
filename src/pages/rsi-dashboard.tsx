@@ -140,6 +140,13 @@ function formatDate(value: unknown): string {
   return parsed.isValid() ? parsed.format('YYYY-MM-DD HH:mm:ss') : String(value);
 }
 
+function googleNewsSearchUrl(title: unknown): string | undefined {
+  const originalTitle = String(title ?? '').trim();
+  if (!originalTitle) return undefined;
+  const query = `${originalTitle} www.straitstimes.com`;
+  return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+}
+
 function jsonText(value: unknown): string {
   if (value === null || value === undefined) return '-';
   return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
@@ -380,6 +387,10 @@ export default function RSIDashboard() {
       const url = recordPayload(row).url;
       return typeof url === 'string' && url ? <a href={url} target="_blank" rel="noreferrer">打开</a> : '-';
     } },
+    { title: 'Google 搜索', width: 130, render: (_, row) => {
+      const searchUrl = googleNewsSearchUrl(row.title);
+      return searchUrl ? <a href={searchUrl} target="_blank" rel="noreferrer">搜索标题</a> : '-';
+    } },
     { title: '详情', key: 'detail', fixed: 'right', width: 90, render: (_, row) => <Button size="small" onClick={() => setDetail(row)}>查看</Button> },
   ];
 
@@ -472,6 +483,7 @@ export default function RSIDashboard() {
             const originalTitle = display(row.title);
             const translatedTitle = String(payload.translatedTitle || '').trim();
             const url = typeof payload.url === 'string' ? payload.url : '';
+            const searchUrl = googleNewsSearchUrl(row.title);
             return <MobileRecordCard key={key}
               title={translatedTitle || originalTitle}
               subtitle={translatedTitle && translatedTitle !== originalTitle ? originalTitle : undefined}
@@ -482,8 +494,9 @@ export default function RSIDashboard() {
                 { label: '发布时间', value: formatDate(row.published_at) },
                 { label: '首次入库', value: formatDate(row.created_at) },
                 { label: '原文链接', value: url ? <a href={url} target="_blank" rel="noreferrer">打开 Reuters 原文</a> : '-' },
+                { label: 'Google 搜索', value: searchUrl ? <a href={searchUrl} target="_blank" rel="noreferrer">标题 + www.straitstimes.com</a> : '-' },
               ]}
-              actions={<><Button size="small" onClick={() => setDetail(row)}>查看新闻详情</Button>{url && <Button size="small" href={url} target="_blank" rel="noreferrer">打开原文</Button>}</>}
+              actions={<><Button size="small" onClick={() => setDetail(row)}>查看新闻详情</Button>{url && <Button size="small" href={url} target="_blank" rel="noreferrer">打开原文</Button>}{searchUrl && <Button size="small" href={searchUrl} target="_blank" rel="noreferrer">Google 搜索</Button>}</>}
             />;
           }
           const time = executionKlineValue(row, 'bar_time');
@@ -596,7 +609,7 @@ export default function RSIDashboard() {
               <Typography.Text type="secondary">
                 {view === 'stocks' ? '点击 K 线查看该次任务对应的已持久化行情'
                   : view === 'research' ? '仅显示 Baogao 国内研报与国外机构研报'
-                    : view === 'news' ? '仅显示 Reuters 新闻，含翻译标题与原文链接'
+                  : view === 'news' ? '仅显示 Reuters 新闻，含翻译标题、原文链接与 Google 标题搜索'
                       : '点击执行记录可查看任务详情'}
               </Typography.Text>
             </div>
