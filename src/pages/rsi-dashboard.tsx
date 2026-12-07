@@ -22,6 +22,7 @@ import {
   type StockTaskOption,
   type StockTaskType,
 } from './utils/dataCenterFilterState';
+import { buildGoogleNewsSearchUrl } from './utils/googleNewsSearch';
 import { LatestRequestGuard } from './utils/latestRequestGuard';
 import styles from './rsi-dashboard.module.css';
 
@@ -138,13 +139,6 @@ function formatDate(value: unknown): string {
   if (!value) return '-';
   const parsed = dayjs(String(value));
   return parsed.isValid() ? parsed.format('YYYY-MM-DD HH:mm:ss') : String(value);
-}
-
-function googleNewsSearchUrl(title: unknown): string | undefined {
-  const originalTitle = String(title ?? '').trim();
-  if (!originalTitle) return undefined;
-  const query = `${originalTitle} www.straitstimes.com`;
-  return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
 }
 
 function jsonText(value: unknown): string {
@@ -388,7 +382,7 @@ export default function RSIDashboard() {
       return typeof url === 'string' && url ? <a href={url} target="_blank" rel="noreferrer">打开</a> : '-';
     } },
     { title: 'Google 搜索', width: 130, render: (_, row) => {
-      const searchUrl = googleNewsSearchUrl(row.title);
+      const searchUrl = buildGoogleNewsSearchUrl(row.title);
       return searchUrl ? <a href={searchUrl} target="_blank" rel="noreferrer">搜索标题</a> : '-';
     } },
     { title: '详情', key: 'detail', fixed: 'right', width: 90, render: (_, row) => <Button size="small" onClick={() => setDetail(row)}>查看</Button> },
@@ -483,7 +477,7 @@ export default function RSIDashboard() {
             const originalTitle = display(row.title);
             const translatedTitle = String(payload.translatedTitle || '').trim();
             const url = typeof payload.url === 'string' ? payload.url : '';
-            const searchUrl = googleNewsSearchUrl(row.title);
+            const searchUrl = buildGoogleNewsSearchUrl(row.title);
             return <MobileRecordCard key={key}
               title={translatedTitle || originalTitle}
               subtitle={translatedTitle && translatedTitle !== originalTitle ? originalTitle : undefined}
