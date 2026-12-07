@@ -25,6 +25,25 @@ export type DataCenterFilters = {
 
 export type DataCenterFilterState = Record<DataCenterView, DataCenterFilters>;
 
+export function getShanghaiDate(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(now);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+export function createDefaultDataCenterFilters(today: string): DataCenterFilterState {
+  const todayRange = { startDate: today, endDate: today };
+  return {
+    overview: {},
+    stocks: { ...todayRange },
+    executions: { ...todayRange },
+    research: { ...todayRange },
+    news: { ...todayRange },
+  };
+}
+
 export function updateViewFilters(
   state: DataCenterFilterState,
   view: DataCenterView,

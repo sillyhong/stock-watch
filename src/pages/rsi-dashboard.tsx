@@ -16,6 +16,8 @@ import {
   reconcileStockTaskFilters,
   externalProviderForView,
   updateViewFilters,
+  createDefaultDataCenterFilters,
+  getShanghaiDate,
   type DataCenterFilterState,
   type DataCenterFilters,
   type DataCenterView,
@@ -24,6 +26,7 @@ import {
 } from './utils/dataCenterFilterState';
 import { buildGoogleNewsSearchUrl } from '@/services/googleSearch';
 import { LatestRequestGuard } from './utils/latestRequestGuard';
+import KlineChart from '@/components/KlineChart';
 import styles from './rsi-dashboard.module.css';
 
 type RowData = Record<string, unknown> & { id?: number; created_at?: string; started_at?: string };
@@ -110,9 +113,6 @@ const stockTaskOptions: StockTaskOption[] = [
 const triggerTypeOptions = [
   { value: 'scheduled', label: '定时' }, { value: 'manual', label: '手动' }, { value: 'api', label: '接口' },
 ];
-const initialFilterState: DataCenterFilterState = {
-  overview: {}, stocks: {}, executions: {}, research: {}, news: {},
-};
 const KLINE_PAGE_SIZE = 100;
 const reportCategoryOptions = [
   { value: 'DOMESTIC', label: '国内研报' }, { value: 'FOREIGN', label: '国外机构' },
@@ -191,16 +191,19 @@ function buildQuery(view: DataView | 'klines', filters: Filters, page = 1, limit
 }
 
 export default function RSIDashboard() {
-  const [view, setView] = useState<DataView>('overview');
+  const [view, setView] = useState<DataView>('stocks');
   const [page, setPage] = useState(1);
-  const [draftByView, setDraftByView] = useState<DataCenterFilterState>(initialFilterState);
-  const [filtersByView, setFiltersByView] = useState<DataCenterFilterState>(initialFilterState);
+  const [dateFiltersReady, setDateFiltersReady] = useState(false);
+  const [draftByView, setDraftByView] = useState<DataCenterFilterState>(() => createDefaultDataCenterFilters(''));
+  const [filtersByView, setFiltersByView] = useState<DataCenterFilterState>(() => createDefaultDataCenterFilters(''));
   const [overview, setOverview] = useState<OverviewResult | null>(null);
   const [tableData, setTableData] = useState<PageResult>({ rows: [], pagination: { page: 1, limit: 25, total: 0, totalPages: 0 } });
   const [loading, setLoading] = useState(false);
   const [detail, setDetail] = useState<RowData | null>(null);
   const [selectedStock, setSelectedStock] = useState<RowData | null>(null);
   const [klines, setKlines] = useState<PageResult['rows']>([]);
+  const [klineHistoryRows, setKlineHistoryRows] = useState<RowData[]>([]);
+  const [klineHistoryWarning, setKlineHistoryWarning] = useState(false);
   const [klinesLoading, setKlinesLoading] = useState(false);
   const [klinePagination, setKlinePagination] = useState({ page: 1, total: 0 });
   const [klineAssociationMode, setKlineAssociationMode] = useState<'exact' | 'legacy-estimated'>('exact');
@@ -224,6 +227,14 @@ export default function RSIDashboard() {
   }
 
   useEffect(() => {
+    const defaults = createDefaultDataCenterFilters(getShanghaiDate());
+    setDraftByView(defaults);
+    setFiltersByView(defaults);
+    setDateFiltersReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!dateFiltersReady) return undefined;
     let cancelled = false;
     async function load() {
       setLoading(true);
@@ -243,7 +254,7 @@ export default function RSIDashboard() {
     }
     void load();
     return () => { cancelled = true; };
-  }, [view, page, filters]);
+  }, [dateFiltersReady, view, page, filters]);
 
   async function exportCurrentView() {
     setExporting(true);
@@ -272,28 +283,52 @@ export default function RSIDashboard() {
     const requestId = klineRequestGuard.current.begin();
     if (isNewSelection) {
       setSelectedStock(record);
-      setKlines([]);
       setKlineAssociationMode('exact');
       setKlinePagination({ page: 1, total: 0 });
     }
+    setKlines([]);
+    setKlineHistoryRows([]);
+    setKlineHistoryWarning(false);
     setKlinesLoading(true);
     try {
-      const query = buildQuery('klines', {
+      const klineFilters = {
         market: String(record.market_type ?? ''),
         executionId: record.execution_id == null ? undefined : String(record.execution_id),
         interval: String(record.interval_code ?? ''),
         stock: String(record.stock_code ?? ''),
-      }, requestedPage, KLINE_PAGE_SIZE);
+      };
+      const query = buildQuery('klines', klineFilters, requestedPage, KLINE_PAGE_SIZE);
       const response = await fetch(withAppBasePath(`/api/data-center?${query}`), { cache: 'no-store' });
       const payload = await response.json();
       if (!response.ok || !payload.success) throw new Error(payload.error || '读取 K 线失败');
       if (!klineRequestGuard.current.isCurrent(requestId)) return;
+
+      let historyRows: RowData[] = [];
+      let historyWarning = false;
+      const total = Number(payload.pagination?.total ?? 0);
+      if (total > requestedPage * KLINE_PAGE_SIZE) {
+        const historyQuery = buildQuery('klines', klineFilters, requestedPage + 1, KLINE_PAGE_SIZE);
+        try {
+          const historyResponse = await fetch(withAppBasePath(`/api/data-center?${historyQuery}`), { cache: 'no-store' });
+          const historyPayload = await historyResponse.json();
+          if (!historyResponse.ok || !historyPayload.success) throw new Error('无法读取均线所需的前置 K 线');
+          historyRows = Array.isArray(historyPayload.rows) ? historyPayload.rows.slice(0, 19) : [];
+          historyWarning = historyRows.length < Math.min(19, total - requestedPage * KLINE_PAGE_SIZE);
+        } catch {
+          historyWarning = true;
+        }
+      }
+      if (!klineRequestGuard.current.isCurrent(requestId)) return;
       setKlines(payload.rows);
-      setKlinePagination({ page: payload.pagination.page, total: payload.pagination.total });
+      setKlineHistoryRows(historyRows);
+      setKlineHistoryWarning(historyWarning);
+      setKlinePagination({ page: payload.pagination.page, total });
       setKlineAssociationMode(payload.associationMode === 'legacy-estimated' ? 'legacy-estimated' : 'exact');
     } catch (error) {
       if (klineRequestGuard.current.isCurrent(requestId)) {
         setKlines([]);
+        setKlineHistoryRows([]);
+        setKlineHistoryWarning(false);
         setKlinePagination({ page: requestedPage, total: 0 });
         message.error(error instanceof Error ? error.message : '读取 K 线失败');
       }
@@ -627,16 +662,24 @@ export default function RSIDashboard() {
       <Modal title="执行 / 数据记录详情" open={Boolean(detail)} onCancel={() => setDetail(null)} footer={null} width={760}>
         {detail && <pre className={styles.json}>{jsonText(detail)}</pre>}
       </Modal>
-      <Drawer title={selectedStock ? `${selectedStock.stock_name} · ${selectedStock.stock_code} K 线` : 'K 线'} width="min(960px, 96vw)" open={Boolean(selectedStock)} onClose={() => { klineRequestGuard.current.invalidate(); setSelectedStock(null); setKlines([]); setKlinePagination({ page: 1, total: 0 }); setKlinesLoading(false); }}>
-        {klineAssociationMode === 'legacy-estimated' && <Alert showIcon type="warning" message="历史 K 线关联为估算" description="该次执行没有精确的 K 线关联记录。以下数据按股票、市场、周期及执行时间窗匹配，仅供历史兼容参考，不代表可证明的逐次执行关联。" />}
-        {klineAssociationMode === 'exact' && <Alert showIcon type="info" message={klines.some((row) => row.execution_bar)
-          ? klines.every((row) => row.execution_bar) ? '表格展示本次执行的行情快照' : '本页部分行情缺少执行快照，已标记并回退当前标准行情'
-          : '该执行没有行情快照，表格回退展示当前标准行情'} description="逐行状态列区分执行快照和当前投影；点击“原始行情”可查看供应商返回的完整 bar 数据。" />}
-        <div className={styles.desktopTable}>
-          <Table<RowData> rowKey="id" loading={klinesLoading} dataSource={klines} columns={klineColumns} pagination={false} scroll={{ x: 700, y: 'calc(100vh - 180px)' }} />
-        </div>
-        {klines.length ? renderMobileCards(klines, 'klines') : klinesLoading ? <div className={styles.mobileCards}><Typography.Text type="secondary">正在加载 K 线…</Typography.Text></div> : <div className={styles.mobileCards}><Empty description="暂无 K 线" /></div>}
-        {klinePagination.total > KLINE_PAGE_SIZE && <div className={styles.pagination}><Pagination current={klinePagination.page} pageSize={KLINE_PAGE_SIZE} total={klinePagination.total} showSizeChanger={false} onChange={(nextPage) => { if (selectedStock) void showKlines(selectedStock, nextPage, false); }} /></div>}
+      <Drawer title={selectedStock ? `${selectedStock.stock_name} · ${selectedStock.stock_code} K 线` : 'K 线'} width="min(1160px, 98vw)" open={Boolean(selectedStock)} onClose={() => { klineRequestGuard.current.invalidate(); setSelectedStock(null); setKlines([]); setKlineHistoryRows([]); setKlineHistoryWarning(false); setKlinePagination({ page: 1, total: 0 }); setKlinesLoading(false); }}>
+        {!klinesLoading && klineAssociationMode === 'legacy-estimated' && <Alert showIcon type="warning" message="历史 K 线关联为估算" description="该次执行没有精确的 K 线关联记录。以下数据按股票、市场、周期及执行时间窗匹配，仅供历史兼容参考，不代表可证明的逐次执行关联。" />}
+        {!klinesLoading && klineAssociationMode === 'exact' && <Alert showIcon type="info" message={klines.some((row) => row.execution_bar)
+          ? klines.every((row) => row.execution_bar) ? '图表使用本次执行的行情快照' : '部分 K 线使用本次快照，其余回退当前标准行情'
+          : '该执行没有行情快照，图表展示当前标准行情'} description="蜡烛、均线与成交量按时间顺序绘制；展开下方明细可核对逐根数值和行情来源。" />}
+        {klinesLoading && !klines.length
+          ? <div className={styles.klineLoading}><Typography.Text type="secondary">正在加载 K 线…</Typography.Text></div>
+          : klines.length
+            ? <KlineChart rows={klines} historyRows={klineHistoryRows} historyWarning={klineHistoryWarning} interval={String(selectedStock?.interval_code ?? 'DAY')} />
+            : <div className={styles.klineLoading}><Empty description="暂无 K 线" /></div>}
+        <details className={styles.klineDetails}>
+          <summary>逐根数据明细 <span>{klinesLoading ? '正在加载…' : klines.length ? `${klines.length} 根 · ${klinePagination.total.toLocaleString()} 根` : '尚无数据'}</span></summary>
+          <div className={styles.desktopTable}>
+            <Table<RowData> rowKey="id" loading={klinesLoading} dataSource={klines} columns={klineColumns} pagination={false} scroll={{ x: 700, y: 'calc(100vh - 280px)' }} />
+          </div>
+          {klines.length ? renderMobileCards(klines, 'klines') : null}
+        </details>
+        {klinePagination.total > KLINE_PAGE_SIZE && <div className={styles.pagination}><Pagination disabled={klinesLoading} current={klinePagination.page} pageSize={KLINE_PAGE_SIZE} total={klinePagination.total} showSizeChanger={false} onChange={(nextPage) => { if (selectedStock) void showKlines(selectedStock, nextPage, false); }} /></div>}
       </Drawer>
     </main>
   );

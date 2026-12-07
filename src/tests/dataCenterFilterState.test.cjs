@@ -26,6 +26,18 @@ test('dashboard filter updates stay isolated by tab', () => {
   assert.deepEqual(emptyState.stocks, {}, 'updates must not mutate the previous tab state');
 });
 
+test('data tabs default to an applied start and end date of today', () => {
+  const filters = loaded.exports.createDefaultDataCenterFilters('2026-12-07');
+  assert.deepEqual(filters.overview, {});
+  for (const view of ['stocks', 'executions', 'research', 'news']) {
+    assert.deepEqual(filters[view], { startDate: '2026-12-07', endDate: '2026-12-07' });
+  }
+});
+
+test('Shanghai default date handles a UTC timestamp crossing into the next local day', () => {
+  assert.equal(loaded.exports.getShanghaiDate(new Date('2026-12-06T16:30:00.000Z')), '2026-12-07');
+});
+
 test('research and news tabs use their dedicated providers', () => {
   assert.equal(loaded.exports.externalProviderForView('research'), 'BAOGAO');
   assert.equal(loaded.exports.externalProviderForView('news'), 'REUTERS');
