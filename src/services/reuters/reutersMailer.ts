@@ -1,6 +1,7 @@
 import nodemailer from 'nodemailer';
 import { IReutersEntriesByRegion } from './types';
 import { normalizeReutersNewsUrl } from './reutersUrl';
+import { buildGoogleNewsSearchUrl } from '../googleSearch';
 import { getMailAddresses, getMailTransportOptions, sanitizeMailError } from '../mailConfiguration';
 
 function getReutersMailer() {
@@ -29,7 +30,11 @@ function buildTitleList(entries: IReutersEntriesByRegion['us']): string {
       const originalLink = url
         ? ` <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;vertical-align:middle;margin-left:4px;padding:0 6px;background:#1d4ed8;border:1px solid #1d4ed8;border-radius:4px;color:#ffffff;font-size:11px;line-height:18px;text-decoration:none;">查看原文</a>`
         : '';
-      return `<li>${escapeHtml(entry.zh)}<br /><span style="color:#64748b;font-size:12px;">${escapeHtml(englishTitle)}</span>${originalLink}</li>`;
+      const googleSearchUrl = buildGoogleNewsSearchUrl(entry.en);
+      const externalLink = googleSearchUrl
+        ? ` <a href="${escapeHtml(googleSearchUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;vertical-align:middle;margin-left:4px;padding:0 6px;background:#0f766e;border:1px solid #0f766e;border-radius:4px;color:#ffffff;font-size:11px;line-height:18px;text-decoration:none;">外链</a>`
+        : '';
+      return `<li>${escapeHtml(entry.zh)}<br /><span style="color:#64748b;font-size:12px;">${escapeHtml(englishTitle)}</span>${originalLink}${externalLink}</li>`;
     })
     .join('');
 }

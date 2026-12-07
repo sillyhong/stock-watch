@@ -22,7 +22,7 @@ import {
   type StockTaskOption,
   type StockTaskType,
 } from './utils/dataCenterFilterState';
-import { buildGoogleNewsSearchUrl } from './utils/googleNewsSearch';
+import { buildGoogleNewsSearchUrl } from '@/services/googleSearch';
 import { LatestRequestGuard } from './utils/latestRequestGuard';
 import styles from './rsi-dashboard.module.css';
 

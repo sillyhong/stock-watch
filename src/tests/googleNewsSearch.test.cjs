@@ -5,7 +5,7 @@ const Module = require('node:module');
 const path = require('node:path');
 const ts = require('typescript');
 
-const filename = path.resolve(__dirname, '../pages/utils/googleNewsSearch.ts');
+const filename = path.resolve(__dirname, '../services/googleSearch.ts');
 const loaded = new Module(filename, module);
 loaded.filename = filename;
 loaded.paths = Module._nodeModulePaths(path.dirname(filename));
@@ -18,10 +18,11 @@ test('Google news query preserves the quoted, escaped domain suffix', () => {
   const title = 'Morning Bid: Great, now we have to watch Nvidia 23 hours a day';
   const url = buildGoogleNewsSearchUrl(title);
 
-  assert.equal(
-    new URL(url).searchParams.get('q'),
-    `${title} 'www\\.straitstimes.com'`,
-  );
+  const query = new URL(url).searchParams.get('q');
+  const expectedQuery = title + " 'www" + String.fromCharCode(92) + ".straitstimes.com'";
+  assert.equal(query, expectedQuery);
+  assert.equal(query.split(String.fromCharCode(92)).length - 1, 1);
+  assert.match(url, /%5C/i);
 });
 
 test('Google news query is omitted when the title is empty', () => {

@@ -30,7 +30,7 @@ function loadTs(file, mocks = {}) {
 }
 
 const { filterReutersEmailEntries, REUTERS_EMAIL_DATE_FILTER } = loadTs('../services/reuters/reutersEmailFilter.ts');
-const entry = (en, publishedAt) => ({ en, zh: en, publishedAt });
+const entry = (en, publishedAt, url) => ({ en, zh: en, publishedAt, url });
 const empty = () => ({ us: [], china: [], iran: [] });
 const mixed = {
   us: [entry('today', '2026-11-26 00:00:00'), entry('yesterday', '2026-11-25 23:59:59'), entry('invalid', '2026-11-26 25:00:00')],
@@ -64,6 +64,7 @@ const realMailer = loadTs('../services/reuters/reutersMailer.ts', {
   nodemailer: { createTransport: (options) => { transportOptions = options; return { sendMail: async (message) => { if (mockMailFailure) throw mockMailFailure; mail = message; } }; } },
   '../mailConfiguration': loadTs('../services/mailConfiguration.ts'),
   './reutersUrl': loadTs('../services/reuters/reutersUrl.ts'),
+  '../googleSearch': loadTs('../services/googleSearch.ts'),
 });
 const handler = loadTs('../pages/api/reuters/index.api.ts', {
   'node-cron': { schedule: (_expression, callback) => { scheduledCallback = callback; return { stop() {} }; } },
@@ -84,7 +85,7 @@ const handler = loadTs('../pages/api/reuters/index.api.ts', {
       return { filePath: '/mock.json', incremental: Object.fromEntries(Object.entries(fetched).map(([region, items]) => [region, items.map((item) => item.title)])), incrementalTranslated: translated };
     },
   },
-  '@/services/reuters/reutersTranslator': { translateReutersTitlesByRegion: async (entries) => Object.fromEntries(Object.entries(entries).map(([region, items]) => [region, items.map((item) => entry(item.title, item.publishedAt))])) },
+  '@/services/reuters/reutersTranslator': { translateReutersTitlesByRegion: async (entries) => Object.fromEntries(Object.entries(entries).map(([region, items]) => [region, items.map((item) => entry(item.title, item.publishedAt, item.url))])) },
   '@/services/reuters/reutersPersistence': { buildReutersExternalRecords: () => [] },
   '@/services/taskDataStore': {
     startTaskExecution: async () => 1,
@@ -104,7 +105,7 @@ async function run() {
   const today = dayjs().tz('Asia/Shanghai').format('YYYY-MM-DD');
   const yesterday = dayjs().tz('Asia/Shanghai').subtract(1, 'day').format('YYYY-MM-DD');
   dataByRegion = {
-    us: [{ title: 'new today', publishedAt: `${today} 12:00:00` }, { title: 'old', publishedAt: `${yesterday} 12:00:00` }],
+    us: [{ title: 'new today', publishedAt: `${today} 12:00:00`, url: 'https://www.reuters.com/world/us/new-today' }, { title: 'old', publishedAt: `${yesterday} 12:00:00` }],
     china: [{ title: 'no date', publishedAt: '' }], iran: [],
   };
   let response = await execute();
@@ -116,6 +117,12 @@ async function run() {
   assert.deepEqual(sent.us.map((item) => item.en), ['new today']);
   assert.equal(sent.china.length, 0);
   assert.match(mail.html, /new today/);
+  const emailLinks = [...mail.html.matchAll(/<a href="([^"]+)"[^>]*>(查看原文|外链)<\/a>/g)];
+  assert.deepEqual(emailLinks.map((match) => match[2]), ['查看原文', '外链']);
+  assert.equal(
+    new URL(emailLinks[1][1]).searchParams.get('q'),
+    "new today 'www" + String.fromCharCode(92) + ".straitstimes.com'",
+  );
   assert.doesNotMatch(mail.html, />old</);
   assert.doesNotMatch(mail.html, /no date/);
   assert.match(mail.subject, /new titles 1$/);
