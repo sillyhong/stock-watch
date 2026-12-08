@@ -210,6 +210,14 @@ function main() {
     remote(deploy, { stdio: 'inherit' });
     completed = true;
     console.log(`Deployment completed: ${commit.slice(0, 12)}`);
+    if (process.env.DEPLOY_CLEAN_LOCAL_BUILD === 'true') {
+      try {
+        fs.rmSync(path.join(projectRoot, '.next'), { recursive: true, force: true });
+        console.log('Local build artifact removed: .next');
+      } catch (error) {
+        console.warn(`Deployment succeeded, but local .next cleanup failed: ${error.message}`);
+      }
+    }
   } finally {
     if (stageCreated && remote) {
       try {

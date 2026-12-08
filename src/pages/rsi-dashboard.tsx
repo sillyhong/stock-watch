@@ -11,6 +11,8 @@ import {
 import { apiCatalog } from '@/config/apiCatalog';
 import { withAppBasePath } from '@/services/appPath';
 import {
+  buildStockTaskOptions,
+  getStockTaskIntervals,
   getStockTaskTypes,
   getStockTasks,
   reconcileStockTaskFilters,
@@ -39,7 +41,11 @@ type OverviewResult = {
   recentRuns: RowData[];
 };
 
-type MobileField = { label: string; value: React.ReactNode };
+type MobileField = { label: string; value: React.ReactNode; fullWidth?: boolean };
+
+function selectOptionChildren<Value extends string>(options: Array<{ value: Value; label: string }>) {
+  return options.map(({ value, label }) => <Select.Option key={value} value={value} label={label}>{label}</Select.Option>);
+}
 
 function MobileRecordCard({
   title,
@@ -65,8 +71,8 @@ function MobileRecordCard({
         <span className={styles.expandLabel}>详情 <span aria-hidden="true">⌄</span></span>
       </summary>
       <dl className={styles.mobileRecordFields}>
-        {fields.map(({ label, value }) => (
-          <div key={label} className={styles.mobileRecordField}>
+        {fields.map(({ label, value, fullWidth }) => (
+          <div key={label} className={`${styles.mobileRecordField} ${fullWidth ? styles.mobileRecordFieldWide : ''}`}>
             <dt>{label}</dt>
             <dd>{value}</dd>
           </div>
@@ -98,18 +104,7 @@ const taskTypeOptions = [
 const stockTaskTypeLabels: Record<StockTaskType, string> = {
   RSI: 'RSI', BACKTREND: '回测', MAIN_TREND: '主涨段',
 };
-const stockTaskOptions: StockTaskOption[] = [
-  ...apiCatalog.flatMap((task): StockTaskOption[] => {
-    const taskType: StockTaskType | undefined = task.interval === 'BACKTREND'
-      ? 'BACKTREND'
-      : task.feature === 'RSI' || task.feature === 'MAIN_TREND' ? task.feature : undefined;
-    return taskType && task.market !== 'ALL'
-      ? [{ value: task.id, label: task.title, market: task.market, taskType }]
-      : [];
-  }),
-  { value: 'day-rsi-watch-a-all', label: 'A 股 · 全市场日 RSI', market: 'A', taskType: 'RSI' },
-  { value: 'backtrend-a-all', label: 'A 股 · 全市场日 RSI 回测', market: 'A', taskType: 'BACKTREND' },
-];
+const stockTaskOptions: StockTaskOption[] = buildStockTaskOptions(apiCatalog);
 const triggerTypeOptions = [
   { value: 'scheduled', label: '定时' }, { value: 'manual', label: '手动' }, { value: 'api', label: '接口' },
 ];
@@ -139,6 +134,10 @@ function formatDate(value: unknown): string {
   if (!value) return '-';
   const parsed = dayjs(String(value));
   return parsed.isValid() ? parsed.format('YYYY-MM-DD HH:mm:ss') : String(value);
+}
+
+function renderDateTime(value: unknown): React.ReactNode {
+  return <span className={styles.timeValue}>{formatDate(value)}</span>;
 }
 
 function jsonText(value: unknown): string {
@@ -215,7 +214,9 @@ export default function RSIDashboard() {
   const taskChoices = useMemo(() => taskOptions.map(({ value, label }) => ({ value, label })), []);
   const stockTaskTypeChoices = getStockTaskTypes(stockTaskOptions, draft.market)
     .map((value) => ({ value, label: stockTaskTypeLabels[value] }));
-  const stockTaskChoices = getStockTasks(stockTaskOptions, draft.market, draft.taskType)
+  const stockIntervalChoices = getStockTaskIntervals(stockTaskOptions, draft.market, draft.taskType)
+    .map((value) => ({ value, label: intervalOptions.find((option) => option.value === value)?.label ?? value }));
+  const stockTaskChoices = getStockTasks(stockTaskOptions, draft.market, draft.taskType, draft.interval)
     .map(({ value, label }) => ({ value, label }));
   const isExternalView = view === 'research' || view === 'news';
 
@@ -339,7 +340,7 @@ export default function RSIDashboard() {
 
   function updateDraft(key: keyof Filters, value?: string) {
     setDraftByView((current) => updateViewFilters(current, view, (active) => {
-      if (view === 'stocks' && (key === 'market' || key === 'taskType')) {
+      if (view === 'stocks' && (key === 'market' || key === 'taskType' || key === 'interval')) {
         return reconcileStockTaskFilters(active, key, value, stockTaskOptions);
       }
       return { ...active, [key]: value || undefined };
@@ -361,7 +362,7 @@ export default function RSIDashboard() {
       ? <Tag color="error">分析失败</Tag>
       : <Space>{value ? <Tag color="gold">{String(value)}</Tag> : <Typography.Text type="secondary">未命中</Typography.Text>}{row.source_status === 'ANALYSIS_PARTIAL' && <Tag color="warning">指标不全</Tag>}</Space> },
     { title: '数据源', dataIndex: 'source_provider', width: 130, render: (value) => <Tag>{String(value || '-')}</Tag> },
-    { title: '创建时间', dataIndex: 'created_at', width: 170, render: formatDate },
+    { title: '创建时间', dataIndex: 'created_at', width: 210, className: styles.timeColumn, render: renderDateTime },
     { title: '指标明细', key: 'indicators', width: 110, render: (_, row) => <Button size="small" onClick={() => setDetail(row)}>查看</Button> },
     { title: '明细', key: 'detail', fixed: 'right', width: 100, render: (_, row) => <Button size="small" onClick={() => { void showKlines(row); }}>K 线</Button> },
   ];
@@ -373,7 +374,7 @@ export default function RSIDashboard() {
     { title: '触发 / 状态', width: 145, render: (_, row) => <><Tag>{String(row.trigger_type)}</Tag><Tag color={statusColor(row.status)}>{String(row.status)}</Tag></> },
     { title: '股票数', width: 130, render: (_, row) => `${row.success_count ?? 0} / ${row.requested_count ?? 0} 成功 · ${row.failure_count ?? 0} 失败` },
     { title: '结果 / 邮件', width: 120, render: (_, row) => `${row.result_count ?? 0} 条 · ${row.email_sent ? '已发送' : '未发送'}` },
-    { title: '开始时间', dataIndex: 'started_at', width: 170, render: formatDate },
+    { title: '开始时间', dataIndex: 'started_at', width: 210, className: styles.timeColumn, render: renderDateTime },
     { title: '耗时', dataIndex: 'duration_ms', width: 100, render: (value) => value == null ? '-' : `${value} ms` },
     { title: '错误摘要', dataIndex: 'error_summary', width: 240, ellipsis: true, render: (value) => value ? <Typography.Text type="danger">{String(value)}</Typography.Text> : '-' },
     { title: '详情', key: 'detail', fixed: 'right', width: 90, render: (_, row) => <Button size="small" onClick={() => setDetail(row)}>查看</Button> },
@@ -396,8 +397,8 @@ export default function RSIDashboard() {
       return [name, code].filter(Boolean).map(String).join(' · ') || '-';
     } },
     { title: '研报标题', dataIndex: 'title', ellipsis: true },
-    { title: '发布时间', dataIndex: 'published_at', width: 170, render: formatDate },
-    { title: '首次入库', dataIndex: 'created_at', width: 170, render: formatDate },
+    { title: '发布时间', dataIndex: 'published_at', width: 210, className: styles.timeColumn, render: renderDateTime },
+    { title: '首次入库', dataIndex: 'created_at', width: 210, className: styles.timeColumn, render: renderDateTime },
     { title: '详情', key: 'detail', fixed: 'right', width: 90, render: (_, row) => <Button size="small" onClick={() => setDetail(row)}>查看</Button> },
   ];
 
@@ -410,8 +411,8 @@ export default function RSIDashboard() {
         ? <><strong>{translatedTitle}</strong><br /><Typography.Text type="secondary">{originalTitle}</Typography.Text></>
         : originalTitle;
     } },
-    { title: '发布时间', dataIndex: 'published_at', width: 170, render: formatDate },
-    { title: '首次入库', dataIndex: 'created_at', width: 170, render: formatDate },
+    { title: '发布时间', dataIndex: 'published_at', width: 210, className: styles.timeColumn, render: renderDateTime },
+    { title: '首次入库', dataIndex: 'created_at', width: 210, className: styles.timeColumn, render: renderDateTime },
     { title: '原文', width: 80, render: (_, row) => {
       const url = recordPayload(row).url;
       return typeof url === 'string' && url ? <a href={url} target="_blank" rel="noreferrer">打开</a> : '-';
@@ -424,7 +425,7 @@ export default function RSIDashboard() {
   ];
 
   const klineColumns: ColumnsType<RowData> = [
-    { title: 'K 线时间', dataIndex: 'bar_time', width: 180, render: (_, row) => formatDate(executionKlineValue(row, 'bar_time')) },
+    { title: 'K 线时间', dataIndex: 'bar_time', width: 210, className: styles.timeColumn, render: (_, row) => renderDateTime(executionKlineValue(row, 'bar_time')) },
     { title: '开', dataIndex: 'open_price', render: (_, row) => executionKlineValue(row, 'open_price') },
     { title: '高', dataIndex: 'high_price', render: (_, row) => executionKlineValue(row, 'high_price') },
     { title: '低', dataIndex: 'low_price', render: (_, row) => executionKlineValue(row, 'low_price') },
@@ -466,7 +467,7 @@ export default function RSIDashboard() {
                 { label: '最新价', value: display(row.price) },
                 { label: '信号状态', value: row.source_status === 'ANALYSIS_FAILED' ? <Tag color="error">分析失败</Tag> : row.source_status === 'ANALYSIS_PARTIAL' ? <Tag color="warning">指标不全</Tag> : signal },
                 { label: '数据源', value: display(row.source_provider) },
-                { label: '创建时间', value: formatDate(row.created_at) },
+                { label: '创建时间', value: renderDateTime(row.created_at), fullWidth: true },
               ]}
               actions={<><Button size="small" onClick={() => setDetail(row)}>指标明细</Button><Button size="small" type="primary" onClick={() => { void showKlines(row); }}>查看 K 线</Button></>}
             />;
@@ -474,7 +475,7 @@ export default function RSIDashboard() {
           if (kind === 'executions') {
             return <MobileRecordCard key={key}
               title={display(row.task_id)}
-              subtitle={`${formatDate(row.started_at)} · ${display(row.trigger_type)}`}
+              subtitle={<><span className={styles.timeValue}>{formatDate(row.started_at)}</span> · {display(row.trigger_type)}</>}
               summary={<><Tag color={statusColor(row.status)}>{display(row.status)}</Tag><Tag>{display(row.market_type)} · {display(row.interval_code)}</Tag></>}
               fields={[
                 { label: '任务类型', value: display(row.task_type) },
@@ -482,7 +483,7 @@ export default function RSIDashboard() {
                 { label: '触发方式', value: display(row.trigger_type) },
                 { label: '股票处理', value: `${row.success_count ?? 0} 成功 / ${row.failure_count ?? 0} 失败 / ${row.requested_count ?? 0} 请求` },
                 { label: '结果 / 邮件', value: `${row.result_count ?? 0} 条 · ${row.email_sent ? '已发送' : '未发送'}` },
-                { label: '开始时间', value: formatDate(row.started_at) },
+                { label: '开始时间', value: renderDateTime(row.started_at), fullWidth: true },
                 { label: '耗时', value: row.duration_ms == null ? '-' : `${row.duration_ms} ms` },
                 { label: '错误摘要', value: row.error_summary ? <Typography.Text type="danger">{String(row.error_summary)}</Typography.Text> : '-' },
               ]}
@@ -495,14 +496,14 @@ export default function RSIDashboard() {
             return <MobileRecordCard key={key}
               title={display(row.title)}
               subtitle={institution}
-              summary={<><Tag color="cyan">{externalCategoryLabels[String(row.category)] || display(row.category)}</Tag><Typography.Text type="secondary">{formatDate(row.published_at)}</Typography.Text></>}
+              summary={<><Tag color="cyan">{externalCategoryLabels[String(row.category)] || display(row.category)}</Tag><Typography.Text type="secondary" className={styles.timeValue}>{formatDate(row.published_at)}</Typography.Text></>}
               fields={[
                 { label: '机构', value: institution },
                 { label: '研报分类', value: externalCategoryLabels[String(row.category)] || display(row.category) },
                 { label: '研报类型 / 行业', value: [payload.reportType, payload.industry].filter(Boolean).map(String).join(' · ') || '-' },
                 { label: '覆盖标的', value: [payload.stockName || payload.companyName, payload.stockCode || payload.companycode].filter(Boolean).map(String).join(' · ') || '-' },
-                { label: '发布时间', value: formatDate(row.published_at) },
-                { label: '首次入库', value: formatDate(row.created_at) },
+                { label: '发布时间', value: renderDateTime(row.published_at), fullWidth: true },
+                { label: '首次入库', value: renderDateTime(row.created_at), fullWidth: true },
               ]}
               actions={<Button size="small" onClick={() => setDetail(row)}>查看研报详情</Button>}
             />;
@@ -516,12 +517,12 @@ export default function RSIDashboard() {
             return <MobileRecordCard key={key}
               title={translatedTitle || originalTitle}
               subtitle={translatedTitle && translatedTitle !== originalTitle ? originalTitle : undefined}
-              summary={<><Tag color="blue">{externalCategoryLabels[String(row.category)] || display(row.category)}</Tag><Typography.Text type="secondary">{formatDate(row.published_at)}</Typography.Text></>}
+              summary={<><Tag color="blue">{externalCategoryLabels[String(row.category)] || display(row.category)}</Tag><Typography.Text type="secondary" className={styles.timeValue}>{formatDate(row.published_at)}</Typography.Text></>}
               fields={[
                 { label: '地区', value: externalCategoryLabels[String(row.category)] || display(row.category) },
                 { label: '新闻标题', value: originalTitle },
-                { label: '发布时间', value: formatDate(row.published_at) },
-                { label: '首次入库', value: formatDate(row.created_at) },
+                { label: '发布时间', value: renderDateTime(row.published_at), fullWidth: true },
+                { label: '首次入库', value: renderDateTime(row.created_at), fullWidth: true },
                 { label: '原文链接', value: url ? <a href={url} target="_blank" rel="noreferrer">打开 Reuters 原文</a> : '-' },
                 { label: 'Google 搜索', value: searchUrl ? <a href={searchUrl} target="_blank" rel="noreferrer">标题 + www.straitstimes.com</a> : '-' },
               ]}
@@ -532,7 +533,7 @@ export default function RSIDashboard() {
           const hasExecutionSnapshot = Boolean(row.execution_bar);
           const snapshotLabel = hasExecutionSnapshot ? '本次执行' : klineAssociationMode === 'legacy-estimated' ? '估算关联' : '当前投影';
           return <MobileRecordCard key={key}
-            title={formatDate(time)}
+            title={renderDateTime(time)}
             subtitle={`${display(selectedStock?.stock_name)} · ${display(selectedStock?.stock_code)}`}
             summary={<><Tag color="cyan">收 {display(executionKlineValue(row, 'close_price'))}</Tag><Tag color={hasExecutionSnapshot ? 'success' : 'warning'}>{snapshotLabel}</Tag></>}
             fields={[
@@ -613,13 +614,14 @@ export default function RSIDashboard() {
         ) : (
           <>
             <div className={styles.filters}>
-              {!isExternalView && <Select allowClear placeholder="市场" options={marketOptions} value={draft.market} onChange={(value) => updateDraft('market', value)} className={styles.filterControl} />}
-              {view === 'stocks' && <Select allowClear placeholder="任务类型" options={stockTaskTypeChoices} value={draft.taskType} onChange={(value) => updateDraft('taskType', value)} className={styles.filterControl} />}
-              {view === 'stocks' && <Select allowClear showSearch optionFilterProp="label" placeholder="任务" options={stockTaskChoices} value={draft.taskId} onChange={(value) => updateDraft('taskId', value)} className={styles.filterControlWide} />}
+              {!isExternalView && <Select allowClear placeholder="市场" value={marketOptions.find((option) => option.value === draft.market)?.label} onChange={(label) => updateDraft('market', marketOptions.find((option) => option.label === label)?.value)} className={styles.filterControl}>{selectOptionChildren(marketOptions.map(({ label }) => ({ value: label, label })))}</Select>}
+              {view === 'stocks' && <Select allowClear placeholder="任务类型" value={stockTaskTypeChoices.find((option) => option.value === draft.taskType)?.label} onChange={(label) => updateDraft('taskType', stockTaskTypeChoices.find((option) => option.label === label)?.value)} className={styles.filterControl}>{selectOptionChildren(stockTaskTypeChoices.map(({ label }) => ({ value: label, label })))}</Select>}
+              {view === 'stocks' && <Select allowClear placeholder="周期" value={stockIntervalChoices.find((option) => option.value === draft.interval)?.label} onChange={(label) => updateDraft('interval', stockIntervalChoices.find((option) => option.label === label)?.value)} className={styles.filterControl} disabled={!draft.taskType}>{selectOptionChildren(stockIntervalChoices.map(({ label }) => ({ value: label, label })))}</Select>}
+              {view === 'stocks' && <Select allowClear showSearch optionFilterProp="children" placeholder="任务" value={stockTaskChoices.find((option) => option.value === draft.taskId)?.label} onChange={(label) => updateDraft('taskId', stockTaskChoices.find((option) => option.label === label)?.value)} className={styles.filterControlWide} disabled={!draft.interval}>{selectOptionChildren(stockTaskChoices.map(({ label }) => ({ value: label, label })))}</Select>}
               {view === 'executions' && <Select allowClear showSearch optionFilterProp="label" placeholder="任务" options={taskChoices} value={draft.taskId} onChange={(value) => updateDraft('taskId', value)} className={styles.filterControlWide} />}
               {view === 'executions' && <Select allowClear placeholder="任务类型" options={taskTypeOptions} value={draft.taskType} onChange={(value) => updateDraft('taskType', value)} className={styles.filterControl} />}
               {view === 'executions' && <Select allowClear placeholder="触发方式" options={triggerTypeOptions} value={draft.triggerType} onChange={(value) => updateDraft('triggerType', value)} className={styles.filterControl} />}
-              {!isExternalView && <Select allowClear placeholder="周期" options={intervalOptions} value={draft.interval} onChange={(value) => updateDraft('interval', value)} className={styles.filterControl} />}
+              {view !== 'stocks' && !isExternalView && <Select allowClear placeholder="周期" options={intervalOptions} value={draft.interval} onChange={(value) => updateDraft('interval', value)} className={styles.filterControl} />}
               {view === 'executions' && <Select allowClear placeholder="状态" options={['RUNNING', 'SUCCESS', 'PARTIAL', 'FAILED'].map((value) => ({ value, label: value }))} value={draft.status} onChange={(value) => updateDraft('status', value)} className={styles.filterControl} />}
               {isExternalView && <Select allowClear placeholder={view === 'research' ? '研报分类' : '新闻地区'} options={view === 'research' ? reportCategoryOptions : newsCategoryOptions} value={draft.category} onChange={(value) => updateDraft('category', value)} className={styles.filterControl} />}
               {view === 'stocks' && <Input allowClear placeholder="股票代码 / 名称" value={draft.stock} onChange={(event) => updateDraft('stock', event.target.value)} className={styles.filterControlWide} />}

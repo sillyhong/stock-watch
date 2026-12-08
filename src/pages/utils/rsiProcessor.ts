@@ -64,7 +64,7 @@ import {
 } from "./config";
 import { a_beijiaosuo_cn } from "../data/astock/beijiaosuo";
 import { backtestRSI } from "./backtrend";
-import { formatPriceChange } from "./format";
+import { formatPriceChange, formatTradeDirection } from "./format";
 import { createEmailItem } from "./emailNotifier";
 import { detectMACDFirstGoldenCross } from "./macdProcessor";
 import { detectMA55FirstBreakthrough } from "./maProcessor";
@@ -701,7 +701,7 @@ function processSingleStockRSI({
     // 格式化价格变化和趋势信息
     const currentPriceChange = formatPriceChange(priceChangeMap?.priceChange?.[formatItemTime]);
     const currentTrade = priceChangeMap?.tradeDirection?.[formatItemTime];
-    const currentTradeStr = currentTrade ? "" : "⬇️";
+    const currentTradeStr = formatTradeDirection(currentTrade);
 
     // 时间过滤：只保留相关时间范围内的数据
     const diffInMinutes = currentDate.diff(itemTime, 'minute');

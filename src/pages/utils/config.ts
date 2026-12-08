@@ -8,6 +8,7 @@ import axios from "axios";
 import { a_beijiaosuo } from "../data/astock/beijiaosuo";
 import { a_xiaofeidianzi } from "../data/astock/xiaofeidanzi";
 import { IFutuStockInfo, IFutuApiResponse } from "../interface/futu";
+import { calculateDailyPriceChange } from "./dailyPriceChange";
 
 
 // ================================= 常量定义 =================================
@@ -543,6 +544,22 @@ export const calculatePriceChangeData = (RSIData: IRSICalculationData, stockType
 
   return RSIData?.full_klines.reduce((acc: IPriceChangeData, kline: IKlineItem, index: number) => {
     const time = dayjs(kline?.date).format('YYYY-MM-DD HH:mm');
+
+    if (klt === EKLT.DAY) {
+      const currentClose = Number(kline.close);
+      const explicitPreviousClose = Number(kline.pre_close);
+      const fallbackPreviousClose = Number(RSIData.full_klines[index - 1]?.close);
+      const dailyChange = calculateDailyPriceChange(currentClose, explicitPreviousClose, fallbackPreviousClose);
+      if (!dailyChange) {
+        delete acc.priceChange[time];
+        delete acc.tradeDirection[time];
+      } else {
+        acc.priceChange[time] = dailyChange.percent;
+        acc.tradeDirection[time] = dailyChange.isUp;
+      }
+      return acc;
+    }
+
     const hour = dayjs(kline?.date).hour();
     const minute = dayjs(kline?.date).minute();
     
@@ -603,11 +620,6 @@ export const calculatePriceChangeData = (RSIData: IRSICalculationData, stockType
           }
         }
       }
-    }
-
-    // 日线数据特殊处理：使用成交量替代价格变化
-    if (klt === EKLT.DAY) {
-      acc.priceChange[time] = String(kline.volume);
     }
 
     return acc;

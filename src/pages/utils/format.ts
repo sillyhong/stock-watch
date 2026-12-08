@@ -8,3 +8,5 @@ export const formatPriceChange = (value = '') => {
     const currentValue = isNegativeNumber ? value : `+${value}`
     return `${currentValue}%`
 }
+
+export const formatTradeDirection = (isUp?: boolean) => isUp === false ? '⬇️' : '';

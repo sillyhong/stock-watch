@@ -154,6 +154,8 @@
 .desktopTable :global(.ant-table-tbody > tr > td) { border-bottom-color: rgba(133, 167, 202, .12); }
 .desktopTable :global(.ant-table-tbody > tr:hover > td) { background: rgba(19, 194, 194, .07) !important; }
 .desktopTable :global(.ant-table-cell-fix-right) { background: #0c1c30; }
+.desktopTable .timeColumn { min-width: 210px; white-space: nowrap; }
+.timeValue { display: inline-block; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 .mobileCards { display: none; }
 .pagination { display: flex; justify-content: flex-end; margin-top: 18px; }
@@ -322,6 +324,7 @@
     border-top: 1px solid rgba(133, 167, 202, .13);
   }
   .mobileRecordField { min-width: 0; }
+  .mobileRecordFieldWide { grid-column: 1 / -1; }
   .mobileRecordField dt { margin-bottom: 3px; color: #829ab3; font-size: 10px; }
   .mobileRecordField dd { margin: 0; color: #d2deeb; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
   .mobileRecordField dd :global(.ant-typography) { color: inherit; font-size: inherit; }

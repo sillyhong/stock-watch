@@ -47,7 +47,7 @@ function loadProcessor({ throwOnAnalysis = false, failSnapshotMA = false, throwO
     },
     '../data/astock/beijiaosuo': { a_beijiaosuo_cn: [] },
     './backtrend': { backtestRSI: (bar) => ({ todayProfit: bar.close, todayPercentageProfit: `${bar.close}%`, nextdayProfit: 1, nextdayPercentageProfit: '1%' }) },
-    './format': { formatPriceChange: () => '' },
+    './format': { formatPriceChange: () => '', formatTradeDirection: (isUp) => isUp === false ? '⬇️' : '' },
     './emailNotifier': { createEmailItem: (_item, _klt, stockLink) => { emailLinks.push(stockLink); return 'email'; } },
     './macdProcessor': { detectMACDFirstGoldenCross: () => dailyAdvancedSignal ? { macdGoldenCross: true, macdGoldenCrossStr: 'FIRST_GOLDEN_CROSS' } : ({}) },
     './maProcessor': { detectMA55FirstBreakthrough: () => ({}) },
@@ -84,6 +84,12 @@ function loadFutuDataProcessor() {
     '@/modules/tools/indicator/cyq': { CYQCalculator: class {} },
     '../data/astock/beijiaosuo': { a_beijiaosuo: [], a_beijiaosuo_cn: [] },
     '../data/astock/xiaofeidanzi': { a_xiaofeidianzi: [] },
+    './dailyPriceChange': { calculateDailyPriceChange: (close, explicitPreviousClose, fallbackPreviousClose) => {
+      const previousClose = Number.isFinite(explicitPreviousClose) && explicitPreviousClose > 0 ? explicitPreviousClose : fallbackPreviousClose;
+      return Number.isFinite(close) && Number.isFinite(previousClose) && previousClose > 0
+        ? { percent: (((close - previousClose) / previousClose) * 100).toFixed(2), isUp: close >= previousClose }
+        : undefined;
+    } },
   };
   const originalLoad = Module._load;
   const loaded = new Module(file, module);

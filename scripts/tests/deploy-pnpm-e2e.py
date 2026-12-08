@@ -52,12 +52,14 @@ exit 1
     run(['git','clone','-q','--branch','main',str(bare),str(server)])
     write(server/'config/.env.production.local','fixture=1\n');write(server/'.next/BUILD_ID','original-build');write(server/'node_modules/marker','old-dependencies');write(server/'node_modules/.bin/next','#!/bin/sh\n',True)
     write(root/'dummy-key','fixture'); (root/'dummy-key').chmod(0o600)
-    env={**os.environ,'PATH':str(bins)+os.pathsep+os.environ.get('PATH',''),'DEPLOY_TEST_NODE':str(node),'DEPLOY_HOST':'localhost','DEPLOY_USER':'fixture','DEPLOY_KEY_PATH':str(root/'dummy-key'),'DEPLOY_NODE_PATH':str(bins/'node'),'DEPLOY_REMOTE_NODE_DIR':str(bins),'DEPLOY_REMOTE_DIR':str(server),'TEST_RESTART_LOG':str(root/'restarts'),'TEST_MIGRATION_LOG':str(root/'migrations'),'TEST_BUILD_ID':'build-one'}
+    env={**os.environ,'PATH':str(bins)+os.pathsep+os.environ.get('PATH',''),'DEPLOY_TEST_NODE':str(node),'DEPLOY_HOST':'localhost','DEPLOY_USER':'fixture','DEPLOY_KEY_PATH':str(root/'dummy-key'),'DEPLOY_NODE_PATH':str(bins/'node'),'DEPLOY_REMOTE_NODE_DIR':str(bins),'DEPLOY_REMOTE_DIR':str(server),'TEST_RESTART_LOG':str(root/'restarts'),'TEST_MIGRATION_LOG':str(root/'migrations'),'TEST_BUILD_ID':'build-one','DEPLOY_CLEAN_LOCAL_BUILD':'false'}
+    write(local/'.next/BUILD_ID','keep-local-build')
     write(local/'change.txt','release one');run(['git','add','.'],cwd=local);run(['git','commit','-qm','release one'],cwd=local);run(['git','push','-q'],cwd=local)
     result=run([str(node),'scripts/deploy.js'],cwd=local,env=env,check=False)
     if result.returncode: raise AssertionError('successful deployment failed:\n'+result.stdout)
     first=run(['git','rev-parse','HEAD'],cwd=local).stdout.strip();assert run(['git','rev-parse','HEAD'],cwd=server).stdout.strip()==first
     assert (server/'.next/BUILD_ID').read_text()=='build-one'; assert (server/'node_modules/marker').read_text()=='old-dependencies'
+    assert (local/'.next/BUILD_ID').read_text()=='keep-local-build'
     assert (root/'migrations').read_text().splitlines()==['production']
     print('Success: committed source deployed; existing dependencies reused')
     write(local/'pnpm-lock.yaml','lockfileVersion: 9.0\n# changed dependency lock\n');run(['git','add','.'],cwd=local);run(['git','commit','-qm','dependency change'],cwd=local);run(['git','push','-q'],cwd=local)
@@ -69,9 +71,11 @@ exit 1
     assert (root/'restarts').read_text().count('restart')>=3
     print('Success: failed health check restored code, build and dependencies')
 
-    env.update(TEST_BUILD_ID='build-two',TEST_FAIL_HEALTH='0')
+    write(local/'.next/BUILD_ID','clean-local-build')
+    env.update(TEST_BUILD_ID='build-two',TEST_FAIL_HEALTH='0',DEPLOY_CLEAN_LOCAL_BUILD='true')
     result=run([str(node),'scripts/deploy.js'],cwd=local,env=env,check=False)
     if result.returncode: raise AssertionError('dependency deployment failed:\n'+result.stdout)
     assert run(['git','rev-parse','HEAD'],cwd=server).stdout.strip()==run(['git','rev-parse','HEAD'],cwd=local).stdout.strip()
     assert (server/'.next/BUILD_ID').read_text()=='build-two';assert (server/'node_modules/marker').read_text()=='new-dependencies'
+    assert not (local/'.next').exists()
     print('Success: changed lock installed and deployed pnpm dependencies')

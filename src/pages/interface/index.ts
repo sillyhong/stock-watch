@@ -102,6 +102,7 @@ export interface IKlineItem {
   date: string | Date;
   close: number;
   volume: number;
+  pre_close?: number;
 }
 
 export interface IRSICalculationData {
