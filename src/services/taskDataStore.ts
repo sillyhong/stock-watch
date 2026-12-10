@@ -9,6 +9,8 @@ import StockTaskResult from './models/StockTaskResult';
 import TaskExecution from './models/TaskExecution';
 import { getTaskDataContext } from './taskDataContext';
 
+const ENABLE_KLINE_EXECUTION_SNAPSHOT_WRITES = false;
+
 export type ExecutionStatus = 'SUCCESS' | 'PARTIAL' | 'FAILED';
 export type TaskType = 'RSI' | 'BACKTREND' | 'MAIN_TREND' | 'REUTERS' | 'RESEARCH_REPORT' | 'MAINTENANCE';
 
@@ -453,31 +455,34 @@ export async function persistFetchedKlines(
       await StockKline.bulkCreate(normalizedChunk as never[], {
         updateOnDuplicate: ['stock_name', 'open_price', 'high_price', 'low_price', 'close_price', 'volume', 'amount', 'source_provider', 'source_status', 'fetched_at', 'updated_at'],
       });
-      const savedKlines = await StockKline.findAll({
-        where: { [Op.or]: lookupKeys },
-        attributes: [
-          'id', 'market_type', 'stock_code', 'interval_code',
-          [fn('DATE_FORMAT', col('bar_time'), '%Y-%m-%d %H:%i:%s'), 'bar_time_key'],
-        ],
-        raw: true,
-      }) as unknown as Array<{ id: number; market_type: string; stock_code: string; interval_code: string; bar_time_key: string | Date }>;
-      if (savedKlines.length) {
-        const snapshotsByKey = new Map(chunk.map((row) => [
-          JSON.stringify([row.market_type, row.stock_code, row.interval_code, serializeKlineDateTime(String(row.bar_time))]),
-          { raw_bar: row.raw_bar, normalized_bar: row.normalized_bar },
-        ]));
-        const links = savedKlines.map((row) => ({
-          execution_id: context.executionId as number,
-          kline_id: Number(row.id),
-          ...snapshotsByKey.get(JSON.stringify([
-            row.market_type,
-            row.stock_code,
-            row.interval_code,
-            persistedBarTimeKey(row.bar_time_key),
-          ])) ?? { raw_bar: null, normalized_bar: null },
-          created_at: fetchedAt,
-        }));
-        await StockKlineTaskExecution.bulkCreate(links as never[], { updateOnDuplicate: ['raw_bar', 'normalized_bar'] });
+      // Keep canonical bars current; execution-level JSON snapshots are paused to control storage growth.
+      if (ENABLE_KLINE_EXECUTION_SNAPSHOT_WRITES) {
+        const savedKlines = await StockKline.findAll({
+          where: { [Op.or]: lookupKeys },
+          attributes: [
+            'id', 'market_type', 'stock_code', 'interval_code',
+            [fn('DATE_FORMAT', col('bar_time'), '%Y-%m-%d %H:%i:%s'), 'bar_time_key'],
+          ],
+          raw: true,
+        }) as unknown as Array<{ id: number; market_type: string; stock_code: string; interval_code: string; bar_time_key: string | Date }>;
+        if (savedKlines.length) {
+          const snapshotsByKey = new Map(chunk.map((row) => [
+            JSON.stringify([row.market_type, row.stock_code, row.interval_code, serializeKlineDateTime(String(row.bar_time))]),
+            { raw_bar: row.raw_bar, normalized_bar: row.normalized_bar },
+          ]));
+          const links = savedKlines.map((row) => ({
+            execution_id: context.executionId as number,
+            kline_id: Number(row.id),
+            ...snapshotsByKey.get(JSON.stringify([
+              row.market_type,
+              row.stock_code,
+              row.interval_code,
+              persistedBarTimeKey(row.bar_time_key),
+            ])) ?? { raw_bar: null, normalized_bar: null },
+            created_at: fetchedAt,
+          }));
+          await StockKlineTaskExecution.bulkCreate(links as never[], { updateOnDuplicate: ['raw_bar', 'normalized_bar'] });
+        }
       }
       saved += chunk.length;
     }
