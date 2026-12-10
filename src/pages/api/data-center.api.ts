@@ -16,17 +16,19 @@ function queryValue(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
-function dateRange(req: NextApiRequest, field: string) {
+function dateRange(req: NextApiRequest, field: string, utcOffsetMinutes = 0) {
   const start = queryValue(req.query.startDate);
   const end = queryValue(req.query.endDate);
   const where: { [Op.gte]?: string; [Op.lt]?: string } = {};
   const validDate = (value: string | undefined): value is string => isValidDate(value);
-  if (validDate(start)) where[Op.gte] = `${start} 00:00:00`;
-  if (validDate(end)) {
-    const exclusiveEnd = new Date(`${end}T00:00:00.000Z`);
-    exclusiveEnd.setUTCDate(exclusiveEnd.getUTCDate() + 1);
-    where[Op.lt] = `${exclusiveEnd.toISOString().slice(0, 10)} 00:00:00`;
-  }
+  const toDatabaseDateTime = (value: string, daysToAdd = 0) => {
+    const date = new Date(`${value}T00:00:00.000Z`);
+    date.setUTCDate(date.getUTCDate() + daysToAdd);
+    date.setUTCMinutes(date.getUTCMinutes() - utcOffsetMinutes);
+    return `${date.toISOString().slice(0, 10)} ${date.toISOString().slice(11, 19)}`;
+  };
+  if (validDate(start)) where[Op.gte] = toDatabaseDateTime(start);
+  if (validDate(end)) where[Op.lt] = toDatabaseDateTime(end, 1);
   return Reflect.ownKeys(where).length ? { [field]: where } : {};
 }
 
@@ -231,9 +233,24 @@ async function listView(req: NextApiRequest, view: string, page: number, limit: 
     return { rows: result.rows, total: result.count };
   }
   if (view === 'external') {
-    const where: Record<string, unknown> = { ...dateRange(req, 'created_at') };
     const provider = queryValue(req.query.provider);
     const category = queryValue(req.query.category);
+    const where: Record<string, unknown> = {};
+    if (provider === 'REUTERS') {
+      const shanghaiUtcOffsetMinutes = 8 * 60;
+      const publishedDateRange = dateRange(req, 'published_at', shanghaiUtcOffsetMinutes);
+      if (Reflect.ownKeys(publishedDateRange).length) {
+        const createdDateRange = dateRange(req, 'created_at', shanghaiUtcOffsetMinutes);
+        Object.assign(where, {
+          [Op.or]: [
+            publishedDateRange,
+            { [Op.and]: [{ published_at: null }, createdDateRange] },
+          ],
+        });
+      }
+    } else {
+      Object.assign(where, dateRange(req, 'created_at'));
+    }
     const text = queryValue(req.query.stock);
     if (provider) where.provider = provider.slice(0, 32);
     if (category) where.category = category.slice(0, 64);

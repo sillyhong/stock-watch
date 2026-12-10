@@ -31,7 +31,9 @@ function loadHandler() {
     StockTaskResult: { findAndCountAll: async (options) => { captured.stocks = options; return { rows: [], count: 0 }; } },
     StockKline: { findAndCountAll: async (options) => { captured.klines = options; return { rows: [], count: 0 }; } },
     StockKlineTaskExecution: { findAll: async (options) => { captured.klineLinkLookup = options; return [{ kline_id: 97 }]; } },
-    ExternalDataRecord: {},
+    ExternalDataRecord: {
+      findAndCountAll: async options => { captured.external = options; return { rows: [], count: 0 }; },
+    },
   };
   const mocks = {
     '@/pages/utils/config': { ENABLE_DATABASE_STORAGE: true },
@@ -122,6 +124,37 @@ test('K-line date filters use the same local-to-database timezone conversion as 
   assert.equal(query.options.replacements.startDate, new Date('2026-12-05T00:00:00').toISOString().slice(0, 19).replace('T', ' '));
   assert.equal(query.options.replacements.endDateExclusive, new Date('2026-12-06T00:00:00').toISOString().slice(0, 19).replace('T', ' '));
 });
+test('Reuters news date range filters by publication date and falls back to created date only when publication date is missing', async () => {
+  const { handler, captured } = loadHandler();
+  await request(handler, {
+    view: 'external', provider: 'REUTERS', startDate: '2026-12-10', endDate: '2026-12-10',
+  });
+
+  const newsWhere = captured.external.where;
+  assert.equal(newsWhere.provider, 'REUTERS');
+  const alternatives = newsWhere[Op.or];
+  assert.equal(alternatives.length, 2);
+  assert.deepEqual(alternatives[0].published_at, {
+    [Op.gte]: '2026-12-09 16:00:00',
+    [Op.lt]: '2026-12-10 16:00:00',
+  });
+  assert.deepEqual(alternatives[1][Op.and][0], { published_at: null });
+  assert.deepEqual(alternatives[1][Op.and][1].created_at, {
+    [Op.gte]: '2026-12-09 16:00:00',
+    [Op.lt]: '2026-12-10 16:00:00',
+  });
+
+  await request(handler, {
+    view: 'external', provider: 'BAOGAO', startDate: '2026-12-10', endDate: '2026-12-10',
+  });
+  const researchWhere = captured.external.where;
+  assert.deepEqual(researchWhere.created_at, {
+    [Op.gte]: '2026-12-10 00:00:00',
+    [Op.lt]: '2026-12-11 00:00:00',
+  });
+  assert.equal(researchWhere[Op.or], undefined, 'research retains its created-at date filter');
+});
+
 
 test('data-center resolves K lines through the selected task execution', async () => {
   const { handler, captured } = loadHandler();
