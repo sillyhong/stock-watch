@@ -28,6 +28,7 @@ import {
 } from './utils/dataCenterFilterState';
 import { buildGoogleNewsSearchUrl } from '@/services/googleSearch';
 import { LatestRequestGuard } from './utils/latestRequestGuard';
+import { formatStockPrice } from './utils/dataCenterFormatting';
 import KlineChart from '@/components/KlineChart';
 import styles from './rsi-dashboard.module.css';
 
@@ -357,7 +358,7 @@ export default function RSIDashboard() {
     { title: '市场 / 周期', width: 120, render: (_, row) => `${row.market_type} · ${row.interval_code}` },
     { title: '股票', width: 180, render: (_, row) => <><strong>{String(row.stock_name || '-')}</strong><br /><Typography.Text type="secondary">{String(row.stock_code || '')}</Typography.Text></> },
     { title: '分类快照', dataIndex: 'pool_categories', width: 220, render: (value) => <Typography.Text ellipsis={{ tooltip: jsonText(value) }}>{Array.isArray(value) ? value.join(', ') : '-'}</Typography.Text> },
-    { title: '最新价', dataIndex: 'price', width: 100 },
+    { title: '最新价', dataIndex: 'price', width: 100, render: formatStockPrice },
     { title: '信号', dataIndex: 'signal', width: 160, render: (value, row) => row.source_status === 'ANALYSIS_FAILED'
       ? <Tag color="error">分析失败</Tag>
       : <Space>{value ? <Tag color="gold">{String(value)}</Tag> : <Typography.Text type="secondary">未命中</Typography.Text>}{row.source_status === 'ANALYSIS_PARTIAL' && <Tag color="warning">指标不全</Tag>}</Space> },
@@ -459,12 +460,12 @@ export default function RSIDashboard() {
             return <MobileRecordCard key={key}
               title={display(row.stock_name)}
               subtitle={`${display(row.stock_code)} · ${display(row.task_id)}`}
-              summary={<>{signal}<Tag color="cyan">{display(row.price)}</Tag></>}
+              summary={<>{signal}<Tag color="cyan">{formatStockPrice(row.price)}</Tag></>}
               fields={[
                 { label: '市场 / 周期', value: `${display(row.market_type)} · ${display(row.interval_code)}` },
                 { label: '任务', value: display(row.task_id) },
                 { label: '分类快照', value: Array.isArray(row.pool_categories) ? row.pool_categories.join('、') : '-' },
-                { label: '最新价', value: display(row.price) },
+                { label: '最新价', value: formatStockPrice(row.price) },
                 { label: '信号状态', value: row.source_status === 'ANALYSIS_FAILED' ? <Tag color="error">分析失败</Tag> : row.source_status === 'ANALYSIS_PARTIAL' ? <Tag color="warning">指标不全</Tag> : signal },
                 { label: '数据源', value: display(row.source_provider) },
                 { label: '创建时间', value: renderDateTime(row.created_at), fullWidth: true },
